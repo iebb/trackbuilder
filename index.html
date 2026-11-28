@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Circuit Forge — Motorsport Track Architect &amp; Street Circuit Sim</title>
+  <meta name="description" content="Design custom racetracks, insert famous motorsport corners, generate fantasy circuits, build real-world street tracks from OpenStreetMap, configure sectors and DRS zones, and race your creations." />
+  <link rel="stylesheet" href="/src/styles/main.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn mobile-only" title="Toggle Studio Panel" aria-label="Toggle Studio Panel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="brand">
+          <span class="brand-mark">CF</span>
+          <div class="brand-text">
+            <h1>Circuit Forge</h1>
+            <span id="track-name-badge" class="track-badge">Spa-Francorchamps</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="mode-switcher" aria-label="Application Mode">
+        <button id="mode-build" class="mode-btn active">Build</button>
+        <button id="mode-drive" class="mode-btn">Drive</button>
+        <button id="mode-ai" class="mode-btn">AI Race</button>
+      </nav>
+
+      <div class="topbar-right">
+        <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 14l-4-4 4-4M5 10h10a4 4 0 110 8h-3"/></svg>
+        </button>
+        <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)" aria-label="Redo">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 14l4-4-4-4M19 10H9a4 4 0 100 8h3"/></svg>
+        </button>
+        <button id="btn-theme" class="icon-btn" title="Toggle Light/Dark Theme" aria-label="Toggle Theme">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path stroke-linecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+        <button id="btn-sound" class="icon-btn" title="Toggle Engine Audio" aria-label="Toggle Engine Audio">
+          <svg id="icon-sound-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>
+          <svg id="icon-sound-on" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+      <!-- Left Studio Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-tabs" role="tablist">
+          <button data-tab="corners" class="tab-btn active">Corners</button>
+          <button data-tab="tracks" class="tab-btn">Circuits</button>
+          <button data-tab="generate" class="tab-btn">Fantasy</button>
+          <button data-tab="osm" class="tab-btn">OSM Map</button>
+          <button data-tab="studio" class="tab-btn">Studio</button>
+        </div>
+
+        <!-- TAB 1: Famous Corners -->
+        <section id="panel-corners" class="tab-panel active">
+          <div class="panel-controls">
+            <div class="row-between">
+              <span class="hint-text">Click to insert on track</span>
+              <button id="btn-flip-corner" class="chip-btn" title="Mirror inserted corners">
+                <span id="flip-label">Normal</span>
+              </button>
+            </div>
+            <div class="slider-row">
+              <label for="corner-scale">Scale</label>
+              <input id="corner-scale" type="range" min="0.6" max="1.6" step="0.1" value="1.0" />
+              <span id="corner-scale-val" class="mono">1.0x</span>
+            </div>
+            <div class="filter-row">
+              <button data-filter="all" class="filter-pill active">All</button>
+              <button data-filter="fast" class="filter-pill">Fast</button>
+              <button data-filter="technical" class="filter-pill">Technical</button>
+              <button data-filter="chicane" class="filter-pill">Chicane</button>
+            </div>
+          </div>
+          <div id="corners-list" class="scroll-list"></div>
+        </section>
+
+        <!-- TAB 2: Famous Circuits -->
+        <section id="panel-tracks" class="tab-panel">
+          <div class="panel-controls">
+            <div class="btn-row">
+              <button id="btn-freehand-start" class="btn-primary">Draw Freehand</button>
+              <button id="btn-blank-oval" class="btn-secondary">Starter Oval</button>
+            </div>
+          </div>
+          <div id="tracks-list" class="scroll-list"></div>
+        </section>
+
+        <!-- TAB 3: Random / Fantasy Track Generator -->
+        <section id="panel-generate" class="tab-panel">
+          <div class="panel-scroll">
+            <div class="section-block">
+              <h2 class="section-title">Fantasy Track Generator</h2>
+              <p class="section-desc">Procedurally generate non-intersecting GP, power, technical, or street circuits with automatic sectors &amp; DRS zones.</p>
+            </div>
+
+            <div class="section-block">
+              <label class="field-label" for="gen-style">Circuit Archetype</label>
+              <select id="gen-style" class="select-input">
+                <option value="gp">Grand Prix Balanced</option>
+                <option value="power">High-Speed Power Circuit</option>
+                <option value="technical">Technical Downforce</option>
+                <option value="street">Fantasy Street Grid</option>
+                <option value="alpine">Alpine Flowing Classic</option>
+              </select>
+            </div>
+
+            <div class="section-block">
+              <div class="slider-row">
+                <label for="gen-complexity">Corners</label>
+                <input id="gen-complexity" type="range" min="8" max="24" step="1" value="14" />
+                <span id="gen-complexity-val" class="mono">14</span>
+              </div>
+              <div class="slider-row">
+                <label for="gen-straights">Straights</label>
+                <input id="gen-straights" type="range" min="1" max="4" step="1" value="2" />
+                <span id="gen-straights-val" class="mono">2</span>
+              </div>
+              <div class="slider-row">
+                <label for="gen-width">Track Width</label>
+                <input id="gen-width" type="range" min="24" max="46" step="2" value="34" />
+                <span id="gen-width-val" class="mono">34px</span>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <label class="field-label" for="gen-seed">Seed (optional)</label>
+              <div class="btn-row">
+                <input id="gen-seed" type="text" class="text-input" placeholder="Random seed..." />
+                <button id="btn-gen-random-seed" class="btn-secondary shrink-0">Dice</button>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <button id="btn-generate-track" class="btn-primary full-width">Generate Fantasy Circuit</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: OpenStreetMap Street / Semi-Street Builder -->
+        <section id="panel-osm" class="tab-panel">
+          <div class="panel-scroll">
+            <div class="section-block">
+              <h2 class="section-title">OpenStreetMap Street Builder</h2>
+              <p class="section-desc">Overlay real-world OSM maps, fetch street networks, snap waypoints to roads, or mix real streets with custom spline sections.</p>
+            </div>
+
+            <div class="section-block">
+              <label class="toggle-row">
+                <span>Show OSM Map Backdrop</span>
+                <input id="opt-osm-backdrop" type="checkbox" />
+              </label>
+              <div class="slider-row">
+                <label for="osm-opacity">Map Opacity</label>
+                <input id="osm-opacity" type="range" min="0.2" max="1.0" step="0.05" value="0.75" />
+                <span id="osm-opacity-val" class="mono">75%</span>
+              </div>
+            </div>
+
+            <div class="section-block">
+              <label class="field-label" for="osm-search-input">Search City or Location</label>
+              <div class="btn-row">
+                <input id="osm-search-input" type="text" class="text-input" placeholder="e.g. Las Vegas Strip, Tokyo..." />
+                <button id="btn-osm-search" class="btn-secondary shrink-0">Go</button>
+              </div>
+              <div class="preset-chips" id="osm-city-presets"></div>
+            </div>
+
+            <div class="section-block">
+              <h3 class="section-subtitle">Road Network &amp; Tracing</h3>
+              <button id="btn-osm-fetch-roads" class="btn-primary full-width">Fetch OSM Roads in View</button>
+              <div id="osm-status" class="status-box">Map inactive. Enable backdrop or pick a city to start.</div>
+            </div>
+
+            <div class="section-block">
+              <label class="toggle-row">
+                <span>Snap-to-Road Routing (Street Mode)</span>
+                <input id="opt-osm-snap" type="checkbox" checked />
+              </label>
+              <p class="hint-text">When enabled, clicking OSM road intersections routes along real streets. Uncheck for <strong>Semi-Street</strong> custom spline sections.</p>
+              <div class="btn-row mt-2">
+                <button id="btn-osm-trace-mode" class="btn-secondary flex-1">Trace on Map</button>
+                <button id="btn-osm-auto-loop" class="btn-secondary flex-1">Auto Street Loop</button>
+              </div>
+              <div class="btn-row mt-2">
+                <button id="btn-osm-close-loop" class="btn-primary flex-1 hidden">Complete Street Circuit</button>
+                <button id="btn-osm-clear-trace" class="btn-danger flex-1 hidden">Clear Trace</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: Studio (Node, Segment Straight Mode, Sectors, DRS, Overlays, JSON) -->
+        <section id="panel-studio" class="tab-panel">
+          <div class="panel-scroll">
+            <!-- Selected Node & Segment Mode -->
+            <div class="section-block">
+              <div class="row-between">
+                <h2 class="section-title">Selected Node &amp; Segment</h2>
+                <span id="selected-node-idx" class="mono muted">None</span>
+              </div>
+              <div id="node-inspector-body" class="inspector-disabled">
+                <label class="field-label" for="inp-node-label">Corner Name</label>
+                <input id="inp-node-label" type="text" class="text-input" placeholder="e.g. Eau Rouge, T1..." />
+
+                <div class="slider-row mt-2">
+                  <label for="inp-node-width">Width</label>
+                  <input id="inp-node-width" type="range" min="20" max="58" step="2" value="34" />
+                  <span id="inp-node-width-val" class="mono">34px</span>
+                </div>
+
+                <label class="field-label mt-2">Outgoing Segment Mode</label>
+                <div class="seg-mode-group" id="seg-mode-group">
+                  <button data-segmode="spline" class="seg-mode-btn active">Spline</button>
+                  <button data-segmode="straight" class="seg-mode-btn">Straight</button>
+                  <button data-segmode="street" class="seg-mode-btn">Street 90&deg;</button>
+                </div>
+
+                <label class="toggle-row mt-2">
+                  <span>DRS Zone on Segment</span>
+                  <input id="inp-seg-drs" type="checkbox" />
+                </label>
+
+                <div class="btn-row mt-2">
+                  <button id="btn-set-sf" class="btn-secondary flex-1">Set Start/Finish</button>
+                  <button id="btn-delete-node" class="btn-danger">Delete</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sectors & DRS Controls -->
+            <div class="section-block">
+              <h2 class="section-title">Sectors &amp; DRS Zones</h2>
+              <div class="slider-row">
+                <label for="inp-s1-split" class="s1-color">S1 / S2</label>
+                <input id="inp-s1-split" type="range" min="0.15" max="0.55" step="0.01" value="0.33" />
+                <span id="inp-s1-val" class="mono">33%</span>
+              </div>
+              <div class="slider-row">
+                <label for="inp-s2-split" class="s2-color">S2 / S3</label>
+                <input id="inp-s2-split" type="range" min="0.45" max="0.85" step="0.01" value="0.66" />
+                <span id="inp-s2-val" class="mono">66%</span>
+              </div>
+              <div class="btn-row mt-2">
+                <button id="btn-auto-drs" class="btn-secondary flex-1">Auto DRS Zones</button>
+                <button id="btn-lock-straights" class="btn-secondary flex-1">Lock Straights</button>
+              </div>
+            </div>
+
+            <!-- Circuit Modifiers -->
+            <div class="section-block">
+              <h2 class="section-title">Circuit Geometry</h2>
+              <div class="grid-2">
+                <button id="btn-smooth-track" class="btn-secondary">Smooth Spline</button>
+                <button id="btn-reverse-track" class="btn-secondary">Reverse Dir</button>
+                <button id="btn-mirror-track" class="btn-secondary">Mirror Layout</button>
+                <button id="btn-subdivide-track" class="btn-secondary">Add Midpoints</button>
+              </div>
+            </div>
+
+            <!-- Overlays & Race Settings -->
+            <div class="section-block">
+              <h2 class="section-title">Visual Overlays</h2>
+              <label class="toggle-row">
+                <span>Racing Line &amp; Braking Zones</span>
+                <input id="opt-racing-line" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Sectors (S1 / S2 / S3)</span>
+                <input id="opt-sectors" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>DRS Zones &amp; Detection</span>
+                <input id="opt-drs" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Corner Labels</span>
+                <input id="opt-labels" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Kerbs &amp; Runoff Traps</span>
+                <input id="opt-kerbs" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Show Edit Handles</span>
+                <input id="opt-handles" type="checkbox" checked />
+              </label>
+              <div class="slider-row mt-2">
+                <label for="opt-ai-count">AI Rivals</label>
+                <input id="opt-ai-count" type="range" min="0" max="5" step="1" value="3" />
+                <span id="opt-ai-count-val" class="mono">3 cars</span>
+              </div>
+            </div>
+
+            <!-- Save / Load JSON -->
+            <div class="section-block">
+              <h2 class="section-title">Export / Import</h2>
+              <div class="btn-row">
+                <button id="btn-export-json" class="btn-secondary flex-1">Copy JSON</button>
+                <button id="btn-import-json" class="btn-secondary flex-1">Import JSON</button>
+              </div>
+              <div id="import-box" class="hidden mt-2">
+                <textarea id="import-textarea" rows="3" class="text-input mono" placeholder="Paste Circuit Forge JSON..."></textarea>
+                <button id="btn-apply-import" class="btn-primary full-width mt-2">Load Circuit</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Interactive Canvas Stage -->
+      <main class="stage">
+        <canvas id="track-canvas"></canvas>
+
+        <!-- Build Mode Telemetry Bar -->
+        <div id="telemetry-strip" class="telemetry-strip">
+          <div class="telemetry-card">
+            <div class="stat-item">
+              <span class="stat-label">Length</span>
+              <span id="stat-length" class="stat-value mono">5.84 km</span>
+            </div>
+            <div class="stat-divider"></div>
+            <div class="stat-item">
+              <span class="stat-label">Turns</span>
+              <span id="stat-turns" class="stat-value mono">14</span>
+            </div>
+            <div class="stat-divider hide-xs"></div>
+            <div class="stat-item hide-xs">
+              <span class="stat-label">DRS</span>
+              <span id="stat-drs" class="stat-value mono">2</span>
+            </div>
+            <div class="stat-divider hide-sm"></div>
+            <div class="stat-item hide-sm">
+              <span class="stat-label">Est. Lap</span>
+              <span id="stat-lap" class="stat-value mono">1:43.2</span>
+            </div>
+            <div class="stat-divider hide-md"></div>
+            <div class="stat-item hide-md">
+              <span class="stat-label">Top Speed</span>
+              <span id="stat-vmax" class="stat-value mono">334 km/h</span>
+            </div>
+          </div>
+          <div id="stat-character" class="character-pill hide-md">High-Speed Grand Prix</div>
+        </div>
+
+        <!-- Toast -->
+        <div id="toast" class="toast"></div>
+
+        <!-- Build Mode Bottom Toolbar -->
+        <div id="build-toolbar" class="build-toolbar">
+          <div id="build-hint" class="build-hint">Drag handles to sculpt &bull; Click track to add point &bull; Right-click handle to delete</div>
+          <div class="toolbar-pill">
+            <button data-tool="edit" class="tool-btn active">Edit</button>
+            <button data-tool="add" class="tool-btn">Add Point</button>
+            <button data-tool="straight" class="tool-btn" title="Click any segment to toggle Straight Lock">Straight</button>
+            <button data-tool="drs" class="tool-btn" title="Click any segment to toggle DRS Zone">DRS</button>
+            <button data-tool="draw" class="tool-btn">Draw</button>
+            <button data-tool="pan" class="tool-btn">Pan</button>
+            <span class="toolbar-sep"></span>
+            <button id="btn-fit" class="tool-action" title="Fit Track to View">Fit</button>
+            <button id="btn-zoom-in" class="tool-action" title="Zoom In">+</button>
+            <button id="btn-zoom-out" class="tool-action" title="Zoom Out">&minus;</button>
+          </div>
+        </div>
+
+        <!-- Drive / AI Race HUD -->
+        <div id="race-hud" class="race-hud hidden">
+          <div class="hud-timing">
+            <div class="hud-cell">
+              <span class="hud-label">Lap</span>
+              <span id="hud-lap" class="hud-val mono">1</span>
+            </div>
+            <div class="stat-divider"></div>
+            <div class="hud-cell">
+              <span class="hud-label">Time</span>
+              <span id="hud-time" class="hud-val mono">0:00.00</span>
+            </div>
+            <div class="stat-divider"></div>
+            <div class="hud-cell">
+              <span class="hud-label">Best</span>
+              <span id="hud-best" class="hud-val mono best-time">--:--.--</span>
+            </div>
+            <div class="stat-divider hide-xs"></div>
+            <div class="hud-sectors hide-xs">
+              <span id="hud-s1" class="sector-pill">S1</span>
+              <span id="hud-s2" class="sector-pill">S2</span>
+              <span id="hud-s3" class="sector-pill">S3</span>
+            </div>
+          </div>
+
+          <div class="hud-bottom-left">
+            <button id="btn-cam-toggle" class="hud-btn">Cam: Follow</button>
+            <button id="btn-reset-car" class="hud-btn">Reset (R)</button>
+            <span id="drive-keys-hint" class="hud-hint hide-sm">WASD / Arrows &bull; Space Handbrake &bull; Auto-DRS in zones</span>
+          </div>
+
+          <div class="hud-speedo">
+            <div class="speedo-top">
+              <div>
+                <span id="hud-speed" class="speedo-num mono">0</span>
+                <span class="speedo-unit">km/h</span>
+              </div>
+              <div class="speedo-right">
+                <span id="hud-drs-badge" class="drs-badge">DRS</span>
+                <span id="hud-gear" class="gear-num mono">N</span>
+              </div>
+            </div>
+            <div class="rpm-track">
+              <div id="hud-rpm-bar" class="rpm-fill"></div>
+            </div>
+          </div>
+
+          <!-- Touch Controls (narrow screens) -->
+          <div id="touch-controls" class="touch-controls">
+            <div class="touch-group">
+              <button id="touch-left" class="touch-btn">&larr;</button>
+              <button id="touch-right" class="touch-btn">&rarr;</button>
+            </div>
+            <div class="touch-group">
+              <button id="touch-brake" class="touch-btn danger">BRK</button>
+              <button id="touch-gas" class="touch-btn primary">GAS</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
