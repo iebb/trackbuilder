@@ -1,4 +1,5 @@
 import { state, formatLapTime } from './state.js';
+import { getCarProfile, solveProfileOnSpline } from '../data/profiles.js';
 
 function catmullRomPoint(p0, p1, p2, p3, t, tension = 0.5) {
   const dist = (a, b) => Math.max(1e-3, Math.hypot(b.x - a.x, b.y - a.y));
@@ -67,7 +68,7 @@ export function rebuildSpline() {
     const isDrs = Boolean(p1.drs);
 
     const segLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const steps = Math.max(8, Math.min(36, Math.round(segLen / 10)));
+    const steps = Math.max(12, Math.min(48, Math.round(segLen / 5)));
 
     for (let j = 0; j < steps; j++) {
       const t = j / steps;
@@ -143,14 +144,30 @@ export function rebuildSpline() {
     samples[i].sector = frac < s1Frac ? 0 : (frac < s2Frac ? 1 : 2);
   }
 
-  // Smooth curvature slightly
+  // Smooth curvature over a wider window so straight->corner junctions transition cleanly
   const smoothK = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     let sum = 0;
-    for (let d = -2; d <= 2; d++) sum += samples[(i + d + M) % M].k;
-    smoothK[i] = sum / 5;
+    for (let d = -4; d <= 4; d++) sum += samples[(i + d + M) % M].k;
+    smoothK[i] = sum / 9;
   }
   for (let i = 0; i < M; i++) samples[i].k = smoothK[i];
+
+  // Precompute smooth racing-line lateral offset (multi-pass box blur to eliminate corner kinks)
+  let rlOff = new Float32Array(M);
+  for (let i = 0; i < M; i++) {
+    rlOff[i] = Math.max(-1, Math.min(1, samples[i].k * 26)) * (samples[i].w * 0.26);
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const nextOff = new Float32Array(M);
+    for (let i = 0; i < M; i++) {
+      let s = 0;
+      for (let d = -5; d <= 5; d++) s += rlOff[(i + d + M) % M];
+      nextOff[i] = s / 11;
+    }
+    rlOff = nextOff;
+  }
+  for (let i = 0; i < M; i++) samples[i].rlOff = rlOff[i];
 
   // Collect contiguous DRS zones + detection points
   const drsZones = [];
@@ -171,51 +188,16 @@ export function rebuildSpline() {
   }
   state.drsZones = drsZones;
 
-  // Physics speed profile (accounts for DRS top-speed boost!)
+  // Physics speed profile for active Car Profile (2026 F1, 2020 F1, LMP1, Hypercar, GT3, etc.)
   const pxToMeters = state.osm.metersPerPx || 2.6;
-  const baseMaxV = 94;    // m/s (~338 km/h)
-  const drsMaxV = 104;    // m/s (~374 km/h with DRS open)
-  const latGrip = 34;     // m/s^2
-  const accelMax = 14.5;
-  const brakeMax = 38.0;
-
+  const activeProfile = getCarProfile(state.activeProfileId);
+  const solved = solveProfileOnSpline(samples, pxToMeters, activeProfile);
   for (let i = 0; i < M; i++) {
-    const absK_m = Math.abs(samples[i].k) / pxToMeters;
-    const localMax = samples[i].isDrs ? drsMaxV : baseMaxV;
-    const vCorner = absK_m > 1e-4 ? Math.sqrt(latGrip / absK_m) : localMax;
-    samples[i].vMax = Math.min(localMax, Math.max(14, vCorner));
-    samples[i].v = samples[i].vMax;
+    samples[i].v = solved.vArr[i];
+    samples[i].vMax = activeProfile.hasDrs && samples[i].isDrs ? activeProfile.drsMaxV : activeProfile.baseMaxV;
+    samples[i].braking = solved.brakeArr[i];
   }
-
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < M; i++) {
-      const curr = samples[i];
-      const next = samples[(i + 1) % M];
-      const ds = Math.hypot(next.x - curr.x, next.y - curr.y) * pxToMeters;
-      const localAccel = curr.isDrs ? accelMax * 1.15 : accelMax;
-      const vNext = Math.sqrt(curr.v * curr.v + 2 * localAccel * ds);
-      if (vNext < next.v) next.v = vNext;
-    }
-    for (let i = M - 1; i >= 0; i--) {
-      const curr = samples[i];
-      const prev = samples[(i - 1 + M) % M];
-      const ds = Math.hypot(curr.x - prev.x, curr.y - prev.y) * pxToMeters;
-      const vPrev = Math.sqrt(curr.v * curr.v + 2 * brakeMax * ds);
-      if (vPrev < prev.v) prev.v = vPrev;
-    }
-  }
-
-  let estLapSec = 0, vMaxSeen = 0, flatOutDist = 0;
-  for (let i = 0; i < M; i++) {
-    const curr = samples[i];
-    const next = samples[(i + 1) % M];
-    const ds = Math.hypot(next.x - curr.x, next.y - curr.y) * pxToMeters;
-    const dv = next.v - curr.v;
-    curr.braking = dv < -0.35 ? Math.min(1, -dv / 3.5) : 0;
-    estLapSec += ds / Math.max(10, curr.v);
-    if (curr.v > vMaxSeen) vMaxSeen = curr.v;
-    if (curr.v > 75) flatOutDist += ds;
-  }
+  const { estLapSec, vMaxSeen, flatOutDist } = solved;
 
   // Distinct turn detection
   const turns = [];

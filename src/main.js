@@ -1,5 +1,6 @@
 import { state, pushHistory, updateUndoButtons, showToast } from './engine/state.js';
 import { CIRCUIT_PRESETS } from './data/circuits.js';
+import { CAR_PROFILES, getCarProfile } from './data/profiles.js';
 import { rebuildSpline } from './engine/spline.js';
 import { findNearestRoadNode, shortestRoadPath, latLonToWorld } from './engine/osm.js';
 import { keys, playerCar, aiCars, initRaceCars, stepPhysics, updateRaceHUD } from './engine/physics.js';
@@ -289,7 +290,7 @@ function setMode(newMode) {
   } else if (isLive) {
     silenceAudio();
     state.camera.followCar = false;
-    state.selectedDriver = null;
+    state.selectedClass = null;
     document.getElementById('btn-cam-toggle').textContent = 'Cam: Full Track';
     initRaceCars();
     fitTrackToView();
@@ -612,11 +613,30 @@ document.getElementById('mode-drive').addEventListener('click', () => setMode('d
 document.getElementById('mode-ai').addEventListener('click', () => setMode('ai'));
 document.getElementById('mode-live').addEventListener('click', () => setMode('live'));
 
+// Car Profile selector (updates reference lap/braking telemetry & Drive car specs)
+const profileSel = document.getElementById('topbar-profile-select');
+if (profileSel) {
+  for (const p of CAR_PROFILES) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.name} (${p.peakG})`;
+    if (p.id === state.activeProfileId) opt.selected = true;
+    profileSel.appendChild(opt);
+  }
+  profileSel.addEventListener('change', (e) => {
+    state.activeProfileId = e.target.value;
+    const p = getCarProfile(state.activeProfileId);
+    rebuildSpline();
+    if (state.mode !== 'build') initRaceCars();
+    showToast(`${p.name}: ${p.powerHp} hp • ${p.weightKg} kg • ${p.peakG}`);
+  });
+}
+
 document.getElementById('btn-style-toggle').addEventListener('click', () => {
   state.renderStyle = state.renderStyle === 'f1live' ? 'studio' : 'f1live';
-  const isF1 = state.renderStyle === 'f1live' || state.mode === 'live';
-  document.getElementById('btn-style-toggle').classList.toggle('active', isF1);
-  showToast(state.renderStyle === 'f1live' ? 'F1 Live Timing Style enabled' : 'Studio Track Style enabled');
+  const isLiveStyle = state.renderStyle === 'f1live' || state.mode === 'live';
+  document.getElementById('btn-style-toggle').classList.toggle('active', isLiveStyle);
+  showToast(state.renderStyle === 'f1live' ? 'Live Timing Vector Style enabled' : 'Studio Track Style enabled');
 });
 
 document.querySelectorAll('.map-layer-btn').forEach(btn => {
@@ -626,14 +646,14 @@ document.querySelectorAll('.map-layer-btn').forEach(btn => {
 document.getElementById('f1-tower-rows').addEventListener('click', (e) => {
   const row = e.target.closest('.f1-row');
   if (!row) return;
-  const code = row.dataset.driver;
-  if (state.selectedDriver === code) {
-    state.selectedDriver = null;
+  const code = row.dataset.class;
+  if (state.selectedClass === code) {
+    state.selectedClass = null;
     state.camera.followCar = false;
     document.getElementById('btn-cam-toggle').textContent = 'Cam: Full Track';
     fitTrackToView();
   } else {
-    state.selectedDriver = code;
+    state.selectedClass = code;
     state.camera.followCar = true;
     document.getElementById('btn-cam-toggle').textContent = `Cam: ${code}`;
   }
@@ -683,7 +703,7 @@ function loop(now) {
   if (state.mode !== 'build' && (playerCar || aiCars.length)) {
     stepPhysics(dt);
     const focusCar = state.mode === 'live'
-      ? (state.selectedDriver ? aiCars.find(c => c.code === state.selectedDriver) : null)
+      ? (state.selectedClass ? aiCars.find(c => c.code === state.selectedClass) : null)
       : playerCar;
     if (state.camera.followCar && focusCar) {
       const lookAheadX = focusCar.x + Math.cos(focusCar.angle) * (focusCar.speed * 0.22);

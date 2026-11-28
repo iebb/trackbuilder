@@ -27,12 +27,13 @@
       <nav class="mode-switcher" aria-label="Application Mode">
         <button id="mode-build" class="mode-btn active">Build</button>
         <button id="mode-drive" class="mode-btn">Drive</button>
-        <button id="mode-ai" class="mode-btn">AI Race</button>
-        <button id="mode-live" class="mode-btn mode-btn-f1">F1 Live</button>
+        <button id="mode-ai" class="mode-btn">AI Sim</button>
+        <button id="mode-live" class="mode-btn mode-btn-f1">Live Timing</button>
       </nav>
 
       <div class="topbar-right">
-        <button id="btn-style-toggle" class="style-toggle-btn" title="Toggle F1 Live Timing Vector Style">F1 Style</button>
+        <select id="topbar-profile-select" class="topbar-profile-select" title="Reference & Drive Car Profile" aria-label="Car Profile"></select>
+        <button id="btn-style-toggle" class="style-toggle-btn" title="Toggle Broadcast Live Timing Vector Style">Live Style</button>
         <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 14l-4-4 4-4M5 10h10a4 4 0 110 8h-3"/></svg>
         </button>
@@ -381,25 +382,25 @@
           <button data-layer="none" class="map-layer-btn">Off</button>
         </div>
 
-        <!-- F1 Live Timing Broadcast Tower -->
+        <!-- Multi-Class Live Timing Broadcast Tower -->
         <div id="f1-timing-tower" class="f1-timing-tower hidden">
           <div class="f1-tower-header">
             <div class="f1-tower-brand">
               <span class="f1-live-dot"></span>
-              <span class="f1-tower-title">F1 LIVE</span>
+              <span class="f1-tower-title">LIVE TIMING</span>
             </div>
-            <span id="f1-tower-lap" class="f1-tower-lap mono">LAP 1 / 44</span>
+            <span id="f1-tower-lap" class="f1-tower-lap mono">LAP 1</span>
             <span class="f1-flag-pill">GREEN</span>
           </div>
           <div class="f1-tower-cols">
             <span>POS</span>
-            <span>DRV</span>
+            <span>CLASS</span>
             <span>S1 S2 S3</span>
-            <span>GAP</span>
-            <span>TYR</span>
+            <span>EST / GAP</span>
+            <span>KM/H</span>
           </div>
           <div id="f1-tower-rows" class="f1-tower-rows"></div>
-          <div class="f1-tower-footer">Click any driver to highlight &amp; track</div>
+          <div id="f1-tower-footer" class="f1-tower-footer">Click any car profile to inspect specs &amp; follow</div>
         </div>
 
         <!-- Toast -->

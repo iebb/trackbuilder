@@ -1,4 +1,5 @@
 import { state, formatLapTime, showToast } from './state.js';
+import { CAR_PROFILES, getCarProfile, solveProfileOnSpline } from '../data/profiles.js';
 import { getSplinePointAtS, findClosestSplinePoint } from './spline.js';
 import { updateEngineAudio } from './audio.js';
 
@@ -7,19 +8,6 @@ export let playerCar = null;
 export let aiCars = [];
 export let skidMarks = [];
 export let dustParticles = [];
-
-export const F1_ROSTER = [
-  { code: 'VER', name: 'Verstappen', team: 'Red Bull', color: '#3671C6', tyre: 'M', skill: 1.00 },
-  { code: 'NOR', name: 'Norris', team: 'McLaren', color: '#FF8000', tyre: 'M', skill: 0.992 },
-  { code: 'LEC', name: 'Leclerc', team: 'Ferrari', color: '#E8002D', tyre: 'S', skill: 0.986 },
-  { code: 'PIA', name: 'Piastri', team: 'McLaren', color: '#FF8000', tyre: 'M', skill: 0.981 },
-  { code: 'HAM', name: 'Hamilton', team: 'Ferrari', color: '#E8002D', tyre: 'H', skill: 0.976 },
-  { code: 'RUS', name: 'Russell', team: 'Mercedes', color: '#27F4D2', tyre: 'M', skill: 0.971 },
-  { code: 'SAI', name: 'Sainz', team: 'Williams', color: '#64C4FF', tyre: 'S', skill: 0.962 },
-  { code: 'ALO', name: 'Alonso', team: 'Aston Martin', color: '#229971', tyre: 'H', skill: 0.956 },
-  { code: 'GAS', name: 'Gasly', team: 'Alpine', color: '#FF87BC', tyre: 'M', skill: 0.948 },
-  { code: 'TSU', name: 'Tsunoda', team: 'RB', color: '#6692FF', tyre: 'S', skill: 0.942 }
-];
 
 export let overallBestSectors = [null, null, null];
 export let overallBestLap = null;
@@ -36,7 +24,7 @@ export let raceTimer = {
   currentSector: 0
 };
 
-function makeDriverTelemetry(now, initialLap = 1, initialDist = 0) {
+function makeClassTelemetry(now, initialLap = 1, initialDist = 0, estLap = 0) {
   return {
     lap: initialLap,
     totalDist: initialDist,
@@ -46,6 +34,7 @@ function makeDriverTelemetry(now, initialLap = 1, initialDist = 0) {
     lastS: 0,
     bestLap: null,
     lastLap: null,
+    estLap,
     bestSectors: [null, null, null],
     sectorStates: ['', '', ''], // 'purple' | 'green' | 'yellow' | ''
     gapSec: 0,
@@ -58,6 +47,7 @@ export function initRaceCars() {
   const now = performance.now();
   const startPt = state.spline[0];
   const angle = Math.atan2(startPt.ty, startPt.tx);
+  const pxToMeters = state.osm.metersPerPx || 2.6;
 
   overallBestSectors = [null, null, null];
   overallBestLap = null;
@@ -65,88 +55,96 @@ export function initRaceCars() {
   const isLive = state.mode === 'live';
 
   if (isLive) {
-    // Spawn full 10-car F1 Live Timing grid already at racing speed, staggered cleanly
+    // Multi-Class Live Timing Simulation: every car profile runs its own true physics speed curve!
     playerCar = null;
     aiCars = [];
-    const spacing = Math.min(46, Math.max(18, state.totalLengthPx / 18));
-    for (let i = 0; i < F1_ROSTER.length; i++) {
-      const drv = F1_ROSTER[i];
-      const startOffset = (state.totalLengthPx - i * spacing) % state.totalLengthPx;
+    const spacing = Math.min(34, Math.max(12, state.totalLengthPx / 24));
+    for (let i = 0; i < CAR_PROFILES.length; i++) {
+      const profile = CAR_PROFILES[i];
+      const solved = solveProfileOnSpline(state.spline, pxToMeters, profile);
+      const startOffset = (state.totalLengthPx - i * spacing + state.totalLengthPx) % state.totalLengthPx;
       const sp = getSplinePointAtS(startOffset);
-      const lat = (i % 2 === 0 ? -1 : 1) * Math.min(3.5, sp.w * 0.22);
+      const lat = (i % 2 === 0 ? -1 : 1) * Math.min(2.2, sp.w * 0.25);
+      const initV = solved.vArr[sp.idx] || profile.baseMaxV * 0.7;
       const car = {
-        code: drv.code,
-        name: drv.name,
-        team: drv.team,
-        tyre: drv.tyre,
+        profile,
+        code: profile.code,
+        name: profile.name,
+        color: profile.color,
+        accent: '#f8fafc',
+        vArr: solved.vArr,
         x: sp.x + sp.nx * lat,
         y: sp.y + sp.ny * lat,
         angle: Math.atan2(sp.ty, sp.tx),
-        speed: sp.v * 1.15 * drv.skill,
-        drsOpen: Boolean(sp.isDrs),
+        speedMs: initV,
+        speed: initV / pxToMeters,
+        drsOpen: Boolean(profile.hasDrs && sp.isDrs),
         aiS: startOffset,
         aiLat: lat,
-        aiSkill: drv.skill + (Math.random() - 0.5) * 0.012,
-        color: drv.color,
-        accent: '#f8fafc',
         isAI: true,
-        timing: makeDriverTelemetry(now, 1, -i * spacing)
+        timing: makeClassTelemetry(now, 1, -i * spacing, solved.estLapSec)
       };
       car.timing.lastS = startOffset;
       car.timing.currentSector = sp.sector;
       aiCars.push(car);
     }
-    if (state.selectedDriver && !aiCars.some(c => c.code === state.selectedDriver)) {
-      state.selectedDriver = null;
+    if (state.selectedClass && !aiCars.some(c => c.code === state.selectedClass)) {
+      state.selectedClass = null;
     }
   } else {
+    const activeProfile = getCarProfile(state.activeProfileId);
+    const activeSolved = solveProfileOnSpline(state.spline, pxToMeters, activeProfile);
+
     playerCar = {
-      code: 'YOU',
-      name: 'Player',
-      team: 'Custom',
-      tyre: 'S',
-      x: startPt.x - startPt.tx * 12,
-      y: startPt.y - startPt.ty * 12,
+      profile: activeProfile,
+      code: activeProfile.code,
+      name: activeProfile.name,
+      color: activeProfile.color,
+      accent: '#ffffff',
+      vArr: activeSolved.vArr,
+      x: startPt.x - startPt.tx * 10,
+      y: startPt.y - startPt.ty * 10,
       vx: 0,
       vy: 0,
       angle,
+      speedMs: 0,
       speed: 0,
       hintIdx: 0,
       offTrack: false,
       drsOpen: false,
-      color: '#e11d48',
-      accent: '#ffffff',
       isAI: state.mode === 'ai',
-      aiS: Math.max(0, state.totalLengthPx - 12),
+      aiS: Math.max(0, state.totalLengthPx - 10),
       aiLat: 0,
-      aiSkill: 0.985,
-      timing: makeDriverTelemetry(now, 1, -12)
+      timing: makeClassTelemetry(now, 1, -10, activeSolved.estLapSec)
     };
 
+    // AI comparison classes (distinct car profiles, no driver names)
+    const comparisonPool = CAR_PROFILES.filter(p => p.id !== activeProfile.id);
     aiCars = [];
     const count = state.options.aiCount;
     for (let i = 0; i < count; i++) {
-      const drv = F1_ROSTER[i % F1_ROSTER.length];
-      const gridBack = 28 + i * 18;
-      const gridLat = (i % 2 === 0 ? -1 : 1) * Math.min(4, startPt.w * 0.25);
+      const prof = comparisonPool[i % comparisonPool.length];
+      const solved = solveProfileOnSpline(state.spline, pxToMeters, prof);
+      const gridBack = 22 + i * 14;
+      const gridLat = (i % 2 === 0 ? -1 : 1) * Math.min(2.5, startPt.w * 0.28);
       const sp = getSplinePointAtS(state.totalLengthPx - gridBack);
       const car = {
-        code: drv.code,
-        name: drv.name,
-        team: drv.team,
-        tyre: drv.tyre,
+        profile: prof,
+        code: prof.code,
+        name: prof.name,
+        color: prof.color,
+        accent: '#f8fafc',
+        vArr: solved.vArr,
         x: sp.x + sp.nx * gridLat,
         y: sp.y + sp.ny * gridLat,
         angle: Math.atan2(sp.ty, sp.tx),
+        speedMs: 0,
         speed: 0,
         drsOpen: false,
         aiS: (state.totalLengthPx - gridBack + state.totalLengthPx) % state.totalLengthPx,
         aiLat: gridLat,
-        aiSkill: drv.skill - 0.04 + Math.random() * 0.06,
-        color: drv.color,
-        accent: '#f8fafc',
         isAI: true,
-        timing: makeDriverTelemetry(now, 1, -gridBack)
+        timing: makeClassTelemetry(now, 1, -gridBack, solved.estLapSec)
       };
       car.timing.lastS = car.aiS;
       car.timing.currentSector = sp.sector;
@@ -175,11 +173,9 @@ function updateCarLiveTiming(car, currS, currSector, now) {
   if (!t) return;
   let ds = currS - t.lastS;
   if (ds < -state.totalLengthPx * 0.5) {
-    // Crossed Start/Finish line
     ds += state.totalLengthPx;
     const lapSec = (now - t.lapStart) / 1000;
     if (lapSec > 3) {
-      // Complete S3
       const s3Time = (now - t.sectorStart) / 1000;
       recordSector(t, 2, s3Time);
       t.lastLap = lapSec;
@@ -205,7 +201,7 @@ function updateCarLiveTiming(car, currS, currSector, now) {
 }
 
 function recordSector(t, secIdx, secTime) {
-  if (secTime < 0.5) return;
+  if (secTime < 0.4) return;
   if (overallBestSectors[secIdx] === null || secTime < overallBestSectors[secIdx]) {
     overallBestSectors[secIdx] = secTime;
     t.bestSectors[secIdx] = secTime;
@@ -218,32 +214,42 @@ function recordSector(t, secIdx, secTime) {
   }
 }
 
-function stepAICar(car, dt, now) {
-  const lookAhead = getSplinePointAtS(car.aiS + 26);
+function stepProfileCar(car, dt, now) {
+  const pxToMeters = state.osm.metersPerPx || 2.6;
   const currPt = getSplinePointAtS(car.aiS);
+  const lookAhead = getSplinePointAtS(car.aiS + 16);
   if (!currPt || !lookAhead) return;
 
-  car.drsOpen = Boolean(currPt.isDrs);
-  const drsMult = car.drsOpen ? 1.12 : 1.0;
-  // Subtle organic pace variation so F1 Live Timing battles feel dynamic
-  const paceWave = 1 + Math.sin(now * 0.00045 + car.aiSkill * 40) * 0.018;
-  const targetSpd = lookAhead.v * 1.42 * car.aiSkill * drsMult * paceWave;
+  const prof = car.profile;
+  car.drsOpen = Boolean(prof.hasDrs && currPt.isDrs);
 
-  if (car.speed < targetSpd) car.speed = Math.min(targetSpd, car.speed + 98 * drsMult * dt);
-  else car.speed = Math.max(targetSpd, car.speed - 195 * dt);
+  // Use each car profile's exact solved physics speed (m/s)
+  const targetMs = (car.vArr && car.vArr[lookAhead.idx]) ? car.vArr[lookAhead.idx] : lookAhead.v;
+  const accelMs = car.drsOpen ? prof.accelMax * 1.12 : prof.accelMax;
+  const brakeMs = prof.brakeMax;
+
+  if (car.speedMs < targetMs) {
+    car.speedMs = Math.min(targetMs, car.speedMs + accelMs * 1.8 * dt);
+  } else {
+    car.speedMs = Math.max(targetMs, car.speedMs - brakeMs * 1.8 * dt);
+  }
+
+  // Convert m/s to world px/s (with slight visual simulation tempo 1.65x so full-track laps are engaging)
+  const simTempo = state.mode === 'live' ? 1.65 : 1.35;
+  car.speed = (car.speedMs / pxToMeters) * simTempo;
 
   car.aiS = (car.aiS + car.speed * dt) % state.totalLengthPx;
-  const apexOffset = Math.max(-1, Math.min(1, lookAhead.v < 65 ? (state.spline[lookAhead.idx].k * 40) : 0)) * (currPt.w * 0.25);
-  car.aiLat += (apexOffset - car.aiLat) * Math.min(1, dt * 2.5);
-
   const nextPt = getSplinePointAtS(car.aiS);
+  const targetLat = state.spline[nextPt.idx]?.rlOff || 0;
+  car.aiLat += (targetLat - car.aiLat) * Math.min(1, dt * 4);
+
   const nx = nextPt.x + nextPt.nx * car.aiLat;
   const ny = nextPt.y + nextPt.ny * car.aiLat;
   const targetAng = Math.atan2(ny - car.y, nx - car.x);
   let diff = targetAng - car.angle;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
-  car.angle += diff * Math.min(1, dt * 12);
+  car.angle += diff * Math.min(1, dt * 14);
   car.x = nx;
   car.y = ny;
 
@@ -258,7 +264,8 @@ export function getSortedLiveStandings() {
 
   const leader = all[0];
   const leaderDist = leader?.timing?.totalDist ?? 0;
-  const avgSpeedPx = Math.max(40, (state.totalLengthPx / Math.max(10, state.stats.estLap || 90)));
+  const pxToMeters = state.osm.metersPerPx || 2.6;
+  const avgSpeedPx = Math.max(30, (68 / pxToMeters) * 1.65);
 
   for (let i = 0; i < all.length; i++) {
     const c = all[i];
@@ -275,14 +282,16 @@ export function stepPhysics(dt) {
 
   if (playerCar) {
     if (playerCar.isAI) {
-      stepAICar(playerCar, dt, now);
+      stepProfileCar(playerCar, dt, now);
       updateTimingForCar(playerCar);
     } else {
+      const prof = playerCar.profile || getCarProfile(state.activeProfileId);
+      const pxToMeters = state.osm.metersPerPx || 2.6;
       const closest = findClosestSplinePoint(playerCar.x, playerCar.y, playerCar.hintIdx);
       if (closest) {
         playerCar.hintIdx = closest.idx;
-        playerCar.offTrack = closest.dist > Math.max(9, closest.pt.w * 0.68);
-        playerCar.drsOpen = !playerCar.offTrack && Boolean(closest.pt.isDrs) && keys.up && !keys.down;
+        playerCar.offTrack = closest.dist > Math.max(6, closest.pt.w * 0.75);
+        playerCar.drsOpen = !playerCar.offTrack && prof.hasDrs && Boolean(closest.pt.isDrs) && keys.up && !keys.down;
       }
 
       const throttle = keys.up ? 1 : 0;
@@ -298,29 +307,31 @@ export function stepPhysics(dt) {
       let vFwd = playerCar.vx * fx + playerCar.vy * fy;
       let vLat = playerCar.vx * rx + playerCar.vy * ry;
 
-      const drsBoost = playerCar.drsOpen ? 1.18 : 1.0;
-      const maxSpeed = (playerCar.offTrack ? 68 : 150) * drsBoost;
-      const accel = (playerCar.offTrack ? 55 : 108) * drsBoost;
-      const brakePower = 188;
+      // Scale Drive-mode feel directly from active Car Profile characteristics
+      const maxMs = playerCar.offTrack ? 28 : (playerCar.drsOpen ? prof.drsMaxV : prof.baseMaxV);
+      const maxSpeed = (maxMs / pxToMeters) * 1.45;
+      const accel = (playerCar.offTrack ? 12 : prof.accelMax * (playerCar.drsOpen ? 1.15 : 1.0)) * 2.4;
+      const brakePower = prof.brakeMax * 2.4;
 
       if (throttle) vFwd += accel * dt;
       if (reverse) {
-        if (vFwd > 8) vFwd -= brakePower * dt;
-        else vFwd -= 55 * dt;
+        if (vFwd > 6) vFwd -= brakePower * dt;
+        else vFwd -= 24 * dt;
       }
       if (handbrake) vFwd *= Math.max(0, 1 - 3.2 * dt);
 
-      const drag = playerCar.offTrack ? 2.4 : (playerCar.drsOpen ? 0.30 : 0.42);
+      const drag = playerCar.offTrack ? 2.4 : (playerCar.drsOpen ? 0.22 : 0.34);
       vFwd *= Math.max(0, 1 - drag * dt);
-      vFwd = Math.max(-35, Math.min(maxSpeed, vFwd));
+      vFwd = Math.max(-22, Math.min(maxSpeed, vFwd));
 
-      const speedFactor = Math.min(1, Math.abs(vFwd) / 28);
-      const highSpeedDamp = 1 / (1 + Math.abs(vFwd) * 0.0085);
-      const turnRate = (handbrake ? 3.9 : 3.2) * speedFactor * highSpeedDamp;
+      const gripFactor = prof.latGrip / 35.0; // normalized around 1.0
+      const speedFactor = Math.min(1, Math.abs(vFwd) / 14);
+      const highSpeedDamp = 1 / (1 + Math.abs(vFwd) * (0.015 / Math.max(0.55, gripFactor)));
+      const turnRate = (handbrake ? 3.8 : 2.9 * Math.pow(gripFactor, 0.35)) * speedFactor * highSpeedDamp;
       const dirSign = vFwd >= -1 ? 1 : -1;
       playerCar.angle += steerInput * turnRate * dirSign * dt;
 
-      const grip = handbrake ? 2.1 : (playerCar.offTrack ? 3.5 : 8.5);
+      const grip = handbrake ? 2.2 : (playerCar.offTrack ? 3.5 : 7.5 * Math.pow(gripFactor, 0.5));
       vLat *= Math.max(0, 1 - grip * dt);
 
       const nfx = Math.cos(playerCar.angle);
@@ -332,25 +343,26 @@ export function stepPhysics(dt) {
       playerCar.x += playerCar.vx * dt;
       playerCar.y += playerCar.vy * dt;
       playerCar.speed = Math.hypot(playerCar.vx, playerCar.vy);
+      playerCar.speedMs = (playerCar.speed / 1.45) * pxToMeters;
 
-      const slipping = Math.abs(vLat) > 16 || (handbrake && playerCar.speed > 35) || (reverse && vFwd > 45);
+      const slipping = Math.abs(vLat) > 10 || (handbrake && playerCar.speed > 20) || (reverse && vFwd > 25);
       if (slipping && !playerCar.offTrack) {
         skidMarks.push({
-          x: playerCar.x - nfx * 4,
-          y: playerCar.y - nfy * 4,
-          nx: nrx * 2.2,
-          ny: nry * 2.2
+          x: playerCar.x - nfx * 3,
+          y: playerCar.y - nfy * 3,
+          nx: nrx * 1.4,
+          ny: nry * 1.4
         });
         if (skidMarks.length > 260) skidMarks.shift();
       }
-      if (playerCar.offTrack && playerCar.speed > 18 && Math.random() < 0.6) {
+      if (playerCar.offTrack && playerCar.speed > 10 && Math.random() < 0.6) {
         dustParticles.push({
-          x: playerCar.x - nfx * 5 + (Math.random() - 0.5) * 4,
-          y: playerCar.y - nfy * 5 + (Math.random() - 0.5) * 4,
-          vx: (Math.random() - 0.5) * 14,
-          vy: (Math.random() - 0.5) * 14,
+          x: playerCar.x - nfx * 4 + (Math.random() - 0.5) * 3,
+          y: playerCar.y - nfy * 4 + (Math.random() - 0.5) * 3,
+          vx: (Math.random() - 0.5) * 10,
+          vy: (Math.random() - 0.5) * 10,
           life: 0.45,
-          size: 2.2 + Math.random() * 2.2
+          size: 1.8 + Math.random() * 1.8
         });
       }
 
@@ -359,7 +371,7 @@ export function stepPhysics(dt) {
     }
   }
 
-  for (const c of aiCars) stepAICar(c, dt, now);
+  for (const c of aiCars) stepProfileCar(c, dt, now);
 
   for (let i = dustParticles.length - 1; i >= 0; i--) {
     const p = dustParticles[i];
@@ -426,7 +438,7 @@ export function updateLiveTimingTower(now) {
   if (!standings.length) return;
 
   const lapEl = document.getElementById('f1-tower-lap');
-  if (lapEl) lapEl.textContent = `LAP ${standings[0].timing?.lap || 1} / 44`;
+  if (lapEl) lapEl.textContent = `LAP ${standings[0].timing?.lap || 1}`;
 
   const body = document.getElementById('f1-tower-rows');
   if (!body) return;
@@ -435,32 +447,43 @@ export function updateLiveTimingTower(now) {
   for (let i = 0; i < standings.length; i++) {
     const c = standings[i];
     const t = c.timing;
-    const isSel = state.selectedDriver === c.code;
-    const gapText = i === 0 ? 'LEADER' : `+${t.gapSec.toFixed(3)}`;
+    const isSel = state.selectedClass === c.code;
+    const gapText = i === 0 ? formatLapTime(t.estLap, 1) : `+${t.gapSec.toFixed(2)}`;
+    const kmh = Math.round((c.speedMs || 0) * 3.6);
     const sDots = [0, 1, 2].map(si => {
       const st = t.sectorStates[si] || (t.currentSector === si ? 'active' : '');
       return `<span class="f1-sdot ${st}"></span>`;
     }).join('');
-    const tyreClass = c.tyre === 'S' ? 'tyre-s' : c.tyre === 'M' ? 'tyre-m' : 'tyre-h';
     html += `
-      <div class="f1-row${isSel ? ' selected' : ''}" data-driver="${c.code}">
+      <div class="f1-row${isSel ? ' selected' : ''}" data-class="${c.code}">
         <span class="f1-pos mono">${i + 1}</span>
         <span class="f1-team-bar" style="background:${c.color}"></span>
         <span class="f1-code">${c.code}</span>
         <span class="f1-sectors">${sDots}</span>
         <span class="f1-gap mono">${gapText}</span>
-        <span class="f1-drs${c.drsOpen ? ' on' : ''}">DRS</span>
-        <span class="f1-tyre ${tyreClass}">${c.tyre}</span>
+        <span class="f1-drs${c.drsOpen ? ' on' : ''}">${c.profile?.hasDrs ? 'DRS' : '—'}</span>
+        <span class="f1-spd mono">${kmh}</span>
       </div>`;
   }
   body.innerHTML = html;
+
+  const footer = document.getElementById('f1-tower-footer');
+  if (footer) {
+    const sel = state.selectedClass ? standings.find(c => c.code === state.selectedClass) : null;
+    if (sel && sel.profile) {
+      const p = sel.profile;
+      footer.textContent = `${p.name} • ${p.powerHp} hp • ${p.weightKg} kg • ${p.peakG} • Est ${formatLapTime(sel.timing.estLap, 1)}`;
+    } else {
+      footer.textContent = 'Click any car profile to inspect specs & follow';
+    }
+  }
 }
 
 export function updateRaceHUD(now) {
   updateLiveTimingTower(now || performance.now());
 
   if (!playerCar) return;
-  const kmh = Math.round(playerCar.speed * 2.25);
+  const kmh = Math.round((playerCar.speedMs || 0) * 3.6);
   const gear = kmh < 5 ? 'N' : Math.min(8, Math.max(1, Math.ceil(kmh / 44)));
   const gearMin = gear === 'N' ? 0 : (gear - 1) * 44;
   const rpmPct = gear === 'N' ? 8 : Math.min(100, Math.max(18, ((kmh - gearMin) / 46) * 100));

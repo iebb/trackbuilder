@@ -9,7 +9,8 @@ export const state = {
 
   mode: 'build',      // 'build' | 'drive' | 'ai' | 'live'
   renderStyle: 'studio', // 'studio' | 'f1live'
-  selectedDriver: null,
+  activeProfileId: 'f1-2026', // Reference car profile for telemetry & Drive mode
+  selectedClass: null,        // Highlighted car profile code in Live Timing
   tool: 'edit',       // 'edit' | 'add' | 'straight' | 'drs' | 'draw' | 'pan' | 'osm-trace'
   flipCorner: false,
   cornerScale: 1.0,

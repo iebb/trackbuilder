@@ -44,13 +44,12 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export function drawScene(ctx, canvasW, canvasH, dpr) {
-  const isF1Live = state.renderStyle === 'f1live' || state.mode === 'live';
+  const isLiveStyle = state.renderStyle === 'f1live' || state.mode === 'live';
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // Clean background
-  ctx.fillStyle = isF1Live ? theme.f1Bg : theme.bg;
+  ctx.fillStyle = isLiveStyle ? theme.f1Bg : theme.bg;
   ctx.fillRect(0, 0, canvasW, canvasH);
 
   ctx.save();
@@ -58,16 +57,16 @@ export function drawScene(ctx, canvasW, canvasH, dpr) {
   ctx.scale(state.camera.zoom, state.camera.zoom);
   ctx.translate(-state.camera.x, -state.camera.y);
 
-  // 1. Real-world Map Tiles Backdrop (Satellite / Hybrid / OSM / Dark / Topo)
+  // 1. Real-world Map Tiles Backdrop
   if (state.osm.enabled && state.osm.layer !== 'none') {
     drawOsmBackdrop(ctx, canvasW, canvasH, theme.isLight);
-    if (!isF1Live) drawOsmRoadsOverlay(ctx);
+    if (!isLiveStyle) drawOsmRoadsOverlay(ctx);
   }
 
   // 2. Main Track
   if (state.spline.length >= 3) {
-    if (isF1Live) {
-      drawF1LiveTrack(ctx);
+    if (isLiveStyle) {
+      drawLiveStyleTrack(ctx);
     } else {
       drawTrack(ctx);
     }
@@ -86,25 +85,24 @@ export function drawScene(ctx, canvasW, canvasH, dpr) {
       ctx.lineTo(state.freehandPts[i].x, state.freehandPts[i].y);
     }
     ctx.strokeStyle = theme.primary;
-    ctx.lineWidth = 3 / state.camera.zoom;
-    ctx.setLineDash([8 / state.camera.zoom, 6 / state.camera.zoom]);
+    ctx.lineWidth = 2.5 / state.camera.zoom;
+    ctx.setLineDash([7 / state.camera.zoom, 5 / state.camera.zoom]);
     ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  // 5. Race Cars / F1 Live Timing Driver Dots
+  // 5. Race Cars / Multi-Class Live Timing Markers
   if (state.mode !== 'build') {
-    if (isF1Live) {
+    if (isLiveStyle) {
       const standings = getSortedLiveStandings();
-      // Draw in reverse rank order so leader (P1) and selected driver render on top
       for (let i = standings.length - 1; i >= 0; i--) {
         const c = standings[i];
-        if (state.selectedDriver && c.code === state.selectedDriver) continue;
-        drawF1DriverMarker(ctx, c, i + 1, false);
+        if (state.selectedClass && c.code === state.selectedClass) continue;
+        drawClassMarker(ctx, c, i + 1, false);
       }
-      if (state.selectedDriver) {
-        const selIdx = standings.findIndex(c => c.code === state.selectedDriver);
-        if (selIdx >= 0) drawF1DriverMarker(ctx, standings[selIdx], selIdx + 1, true);
+      if (state.selectedClass) {
+        const selIdx = standings.findIndex(c => c.code === state.selectedClass);
+        if (selIdx >= 0) drawClassMarker(ctx, standings[selIdx], selIdx + 1, true);
       }
     } else {
       for (const p of dustParticles) {
@@ -123,7 +121,6 @@ export function drawScene(ctx, canvasW, canvasH, dpr) {
 
   ctx.restore();
 
-  // Mini-map during Follow Cam racing (Studio Drive/AI modes)
   if (state.mode !== 'build' && state.mode !== 'live' && state.camera.followCar && state.spline.length > 3 && canvasW > 480) {
     drawMiniMap(ctx, canvasW);
   }
@@ -148,7 +145,7 @@ function drawOsmRoadsOverlay(ctx) {
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     ctx.strokeStyle = isMajor ? theme.osmPrimary : theme.osmRoad;
-    ctx.lineWidth = (isMajor ? 2.6 : 1.4) * invZ;
+    ctx.lineWidth = (isMajor ? 2.4 : 1.3) * invZ;
     ctx.stroke();
   }
   ctx.restore();
@@ -164,7 +161,7 @@ function drawOsmTracePreview(ctx) {
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
     ctx.strokeStyle = theme.drs;
-    ctx.lineWidth = 4 * invZ;
+    ctx.lineWidth = 3.5 * invZ;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.stroke();
@@ -172,21 +169,20 @@ function drawOsmTracePreview(ctx) {
 
   for (let i = 0; i < state.osm.traceWaypoints.length; i++) {
     const wp = state.osm.traceWaypoints[i];
-    const sz = 4.5 * invZ;
+    const sz = 4 * invZ;
     ctx.fillStyle = i === 0 ? theme.success : theme.drs;
     ctx.fillRect(wp.x - sz, wp.y - sz, sz * 2, sz * 2);
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.4 * invZ;
+    ctx.lineWidth = 1.2 * invZ;
     ctx.strokeRect(wp.x - sz, wp.y - sz, sz * 2, sz * 2);
   }
   ctx.restore();
 }
 
 /**
- * F1 Live Timing Broadcast Vector Track Style
- * Sleek dark-casing + crisp bright vector line, color-coded S1/S2/S3, DRS zones & Turn badges
+ * Live Timing Broadcast Vector Track Style
  */
-function drawF1LiveTrack(ctx) {
+function drawLiveStyleTrack(ctx) {
   const S = state.spline;
   const M = S.length;
   const invZ = 1 / state.camera.zoom;
@@ -195,11 +191,10 @@ function drawF1LiveTrack(ctx) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Screen-consistent crisp thin broadcast vector stroke
   const coreW = Math.max(2.0, 2.8 * invZ);
   const casingW = coreW + 2.6 * invZ;
 
-  // 1. Subtle dark outer broadcast halo/casing
+  // 1. Dark outer broadcast casing
   ctx.beginPath();
   ctx.moveTo(S[0].x, S[0].y);
   for (let i = 1; i < M; i++) ctx.lineTo(S[i].x, S[i].y);
@@ -208,7 +203,7 @@ function drawF1LiveTrack(ctx) {
   ctx.lineWidth = casingW;
   ctx.stroke();
 
-  // 2. Core track path (sector-colored if sectors enabled, else crisp F1 silver/white)
+  // 2. Core track path (sector-colored if enabled, else crisp silver/white)
   if (state.options.sectors) {
     const secColors = [theme.s1, theme.s2, theme.s3];
     ctx.lineWidth = coreW;
@@ -219,10 +214,7 @@ function drawF1LiveTrack(ctx) {
         const p = S[i];
         const next = S[(i + 1) % M];
         if (p.sector === sec) {
-          if (!started) {
-            ctx.moveTo(p.x, p.y);
-            started = true;
-          }
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; }
           ctx.lineTo(next.x, next.y);
         } else {
           started = false;
@@ -232,13 +224,12 @@ function drawF1LiveTrack(ctx) {
       ctx.stroke();
     }
 
-    // Thin crisp white inner centerline
     ctx.beginPath();
     ctx.moveTo(S[0].x, S[0].y);
     for (let i = 1; i < M; i++) ctx.lineTo(S[i].x, S[i].y);
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = Math.max(1, 1.1 * invZ);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+    ctx.lineWidth = Math.max(0.8, 1.0 * invZ);
     ctx.stroke();
   } else {
     ctx.beginPath();
@@ -250,14 +241,14 @@ function drawF1LiveTrack(ctx) {
     ctx.stroke();
   }
 
-  // 3. DRS Zones (glowing emerald parallel accent)
+  // 3. DRS Zones
   if (state.options.drs && state.drsZones.length) {
     for (const z of state.drsZones) {
       ctx.beginPath();
       for (let i = z.startIdx; i <= z.endIdx; i++) {
         const p = S[i];
-        const ox = p.x - p.nx * (coreW * 0.95);
-        const oy = p.y - p.ny * (coreW * 0.95);
+        const ox = p.x - p.nx * (coreW * 1.05);
+        const oy = p.y - p.ny * (coreW * 1.05);
         if (i === z.startIdx) ctx.moveTo(ox, oy);
         else ctx.lineTo(ox, oy);
       }
@@ -265,18 +256,17 @@ function drawF1LiveTrack(ctx) {
       ctx.lineWidth = Math.max(1.4, 1.8 * invZ);
       ctx.stroke();
 
-      // Sleek DRS pill
       const mid = S[Math.floor((z.startIdx + z.endIdx) / 2)];
-      const bx = mid.x - mid.nx * (16 * invZ);
-      const by = mid.y - mid.ny * (16 * invZ);
-      const fs = 9.5 * invZ;
+      const bx = mid.x - mid.nx * (15 * invZ);
+      const by = mid.y - mid.ny * (15 * invZ);
+      const fs = 9 * invZ;
       ctx.font = `800 ${fs}px ui-monospace, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const bw = 28 * invZ, bh = 13 * invZ;
+      const bw = 26 * invZ, bh = 12.5 * invZ;
       ctx.fillStyle = 'rgba(0, 230, 118, 0.18)';
       ctx.strokeStyle = theme.drs;
-      ctx.lineWidth = 1.2 * invZ;
+      ctx.lineWidth = 1.1 * invZ;
       roundRect(ctx, bx - bw / 2, by - bh / 2, bw, bh, 3 * invZ);
       ctx.fill();
       ctx.stroke();
@@ -285,23 +275,23 @@ function drawF1LiveTrack(ctx) {
     }
   }
 
-  // 4. Sector Split Ticks (S2 / S3)
+  // 4. Sector Split Ticks
   if (state.options.sectors) {
     const [s1Frac, s2Frac] = state.sectors;
     const drawGate = (frac, label, color) => {
       const targetS = frac * state.totalLengthPx;
       const pt = S.find(p => p.s >= targetS) || S[0];
-      const tickLen = 7 * invZ;
+      const tickLen = 6 * invZ;
       ctx.beginPath();
       ctx.moveTo(pt.x - pt.nx * tickLen, pt.y - pt.ny * tickLen);
       ctx.lineTo(pt.x + pt.nx * tickLen, pt.y + pt.ny * tickLen);
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2 * invZ;
+      ctx.lineWidth = 1.8 * invZ;
       ctx.stroke();
 
-      const lx = pt.x + pt.nx * (17 * invZ);
-      const ly = pt.y + pt.ny * (17 * invZ);
-      ctx.font = `800 ${10 * invZ}px ui-monospace, monospace`;
+      const lx = pt.x + pt.nx * (15 * invZ);
+      const ly = pt.y + pt.ny * (15 * invZ);
+      ctx.font = `800 ${9.5 * invZ}px ui-monospace, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = color;
@@ -317,34 +307,33 @@ function drawF1LiveTrack(ctx) {
   ctx.save();
   ctx.translate(sf.x, sf.y);
   ctx.rotate(sfAng);
-  const barH = 11 * invZ;
-  const barW = 4.5 * invZ;
+  const barH = 10 * invZ;
+  const barW = 4 * invZ;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(-barW / 2, -barH / 2, barW, barH);
   ctx.fillStyle = '#e10600';
   ctx.fillRect(-barW / 2, -barH / 2, barW, barH * 0.35);
-  // Direction chevron
   ctx.strokeStyle = '#e10600';
-  ctx.lineWidth = 1.8 * invZ;
+  ctx.lineWidth = 1.6 * invZ;
   ctx.beginPath();
-  ctx.moveTo(7 * invZ, -4 * invZ);
-  ctx.lineTo(12 * invZ, 0);
-  ctx.lineTo(7 * invZ, 4 * invZ);
+  ctx.moveTo(6 * invZ, -3.5 * invZ);
+  ctx.lineTo(10.5 * invZ, 0);
+  ctx.lineTo(6 * invZ, 3.5 * invZ);
   ctx.stroke();
   ctx.restore();
 
-  // 6. Corner Labels (clean broadcast style)
+  // 6. Corner Labels
   if (state.options.labels) {
-    const fontSize = 10 * invZ;
+    const fontSize = 9.5 * invZ;
     ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (let i = 0; i < state.nodes.length; i++) {
       const n = state.nodes[i];
       if (!n.label) continue;
-      const ly = n.y - 14 * invZ;
-      const w = ctx.measureText(n.label).width + 9 * invZ;
-      const h = fontSize + 5 * invZ;
+      const ly = n.y - 13 * invZ;
+      const w = ctx.measureText(n.label).width + 8 * invZ;
+      const h = fontSize + 4.5 * invZ;
       ctx.fillStyle = 'rgba(21, 21, 30, 0.85)';
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
       ctx.lineWidth = 1 * invZ;
@@ -359,54 +348,51 @@ function drawF1LiveTrack(ctx) {
   ctx.restore();
 }
 
-function drawF1DriverMarker(ctx, car, rank, isSelected) {
+function drawClassMarker(ctx, car, rank, isSelected) {
   const invZ = 1 / state.camera.zoom;
   const r = (isSelected ? 5.8 : rank <= 3 ? 4.8 : 4.2) * invZ;
 
   ctx.save();
-  // Glow ring for selected or DRS open
   if (isSelected || car.drsOpen) {
     ctx.beginPath();
-    ctx.arc(car.x, car.y, r + 3.5 * invZ, 0, Math.PI * 2);
+    ctx.arc(car.x, car.y, r + 3.2 * invZ, 0, Math.PI * 2);
     ctx.fillStyle = isSelected ? 'rgba(255, 255, 255, 0.28)' : 'rgba(0, 230, 118, 0.25)';
     ctx.fill();
   }
 
-  // Team-colored dot
   ctx.beginPath();
   ctx.arc(car.x, car.y, r, 0, Math.PI * 2);
   ctx.fillStyle = car.color;
   ctx.fill();
   ctx.strokeStyle = isSelected ? '#ffffff' : '#15151e';
-  ctx.lineWidth = (isSelected ? 2.2 : 1.5) * invZ;
+  ctx.lineWidth = (isSelected ? 2.0 : 1.4) * invZ;
   ctx.stroke();
 
-  // 3-letter broadcast driver pill
-  const label = car.code || `P${rank}`;
-  const fs = (isSelected ? 10.5 : 9.2) * invZ;
+  const label = car.code || `C${rank}`;
+  const fs = (isSelected ? 10 : 8.8) * invZ;
   ctx.font = `800 ${fs}px ui-monospace, SFMono-Regular, monospace`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const tw = ctx.measureText(label).width;
-  const pw = tw + 8 * invZ;
-  const ph = fs + 4.5 * invZ;
+  const pw = tw + 7 * invZ;
+  const ph = fs + 4 * invZ;
   const px = car.x + r + 3 * invZ;
   const py = car.y - ph / 2;
 
   ctx.fillStyle = isSelected ? car.color : 'rgba(15, 17, 24, 0.90)';
   ctx.strokeStyle = isSelected ? '#ffffff' : car.color;
-  ctx.lineWidth = 1.2 * invZ;
+  ctx.lineWidth = 1.1 * invZ;
   roundRect(ctx, px, py, pw, ph, 3 * invZ);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(label, px + 4 * invZ, car.y + 0.5 * invZ);
+  ctx.fillText(label, px + 3.5 * invZ, car.y + 0.5 * invZ);
   ctx.restore();
 }
 
 /**
- * Draws smooth continuous runoff/gravel ribbon polygons on the outside of sharp corners.
+ * Smooth continuous runoff/gravel ribbon polygons on the outside of sharp corners.
  */
 function drawGravelRibbons(ctx, S) {
   const M = S.length;
@@ -417,11 +403,11 @@ function drawGravelRibbons(ctx, S) {
     if (Math.abs(S[i].k) > 0.015) {
       const side = S[i].k > 0 ? -1 : 1;
       const start = i;
-      while (i < M && Math.abs(S[i].k) > 0.012 && (S[i].k > 0 ? -1 : 1) === side) {
+      while (i < M && Math.abs(S[i].k) > 0.011 && (S[i].k > 0 ? -1 : 1) === side) {
         i++;
       }
       const end = i - 1;
-      if (end - start >= 2) {
+      if (end - start >= 3) {
         const innerPts = [];
         const outerPts = [];
         const span = end - start;
@@ -429,8 +415,8 @@ function drawGravelRibbons(ctx, S) {
           const p = S[j];
           const frac = (j - start) / Math.max(1, span);
           const taper = Math.sin(frac * Math.PI);
-          const innerOff = p.w * 0.52;
-          const outerOff = p.w * (0.55 + 0.55 * taper);
+          const innerOff = p.w * 0.45;
+          const outerOff = p.w * (0.55 + 0.75 * taper);
           innerPts.push({ x: p.x + p.nx * side * innerOff, y: p.y + p.ny * side * innerOff });
           outerPts.push({ x: p.x + p.nx * side * outerOff, y: p.y + p.ny * side * outerOff });
         }
@@ -448,25 +434,53 @@ function drawGravelRibbons(ctx, S) {
 }
 
 /**
- * Draws the asphalt + white track edges as seamless trapezoidal quad strips.
+ * Smooth rounded track stroke — eliminates inner-corner bow-tie fold-overs and polygon facets!
+ * Uses a single fast closed rounded path when track width is uniform, or rounded capsule segments for variable width.
  */
-function drawTrackRibbon(ctx, S, extraWidth, fillStyle) {
+function drawSmoothTrackRibbon(ctx, S, extraWidth, strokeStyle) {
   const M = S.length;
-  ctx.fillStyle = fillStyle;
-  for (let i = 0; i < M; i++) {
-    const a = S[i];
-    const b = S[(i + 1) % M];
-    const wa = a.w * 0.5 + extraWidth;
-    const wb = b.w * 0.5 + extraWidth;
+  if (M < 3) return;
 
-    ctx.beginPath();
-    ctx.moveTo(a.x + a.nx * wa, a.y + a.ny * wa);
-    ctx.lineTo(b.x + b.nx * wb, b.y + b.ny * wb);
-    ctx.lineTo(b.x - b.nx * wb, b.y - b.ny * wb);
-    ctx.lineTo(a.x - a.nx * wa, a.y - a.ny * wa);
-    ctx.closePath();
-    ctx.fill();
+  let uniform = true;
+  const w0 = S[0].w;
+  for (let i = 1; i < M; i++) {
+    if (Math.abs(S[i].w - w0) > 0.25) { uniform = false; break; }
   }
+
+  ctx.save();
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (uniform) {
+    ctx.beginPath();
+    ctx.moveTo(S[0].x, S[0].y);
+    for (let i = 1; i < M; i++) ctx.lineTo(S[i].x, S[i].y);
+    ctx.closePath();
+    ctx.lineWidth = w0 + extraWidth * 2;
+    ctx.stroke();
+  } else {
+    for (let i = 0; i < M; i++) {
+      const a = S[i];
+      const b = S[(i + 1) % M];
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineWidth = (a.w + b.w) * 0.5 + extraWidth * 2;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Clamps normal offset on tight inner corners so offset strips never self-intersect or spike.
+ */
+function safeOffsetPoint(p, side, off) {
+  const maxSafe = Math.abs(p.k) > 1e-4 ? (0.75 / Math.abs(p.k)) : 1e6;
+  const isInside = (p.k > 0 && side > 0) || (p.k < 0 && side < 0);
+  const d = isInside ? Math.min(off, maxSafe) : off;
+  return { x: p.x + p.nx * side * d, y: p.y + p.ny * side * d };
 }
 
 function drawTrack(ctx) {
@@ -475,31 +489,41 @@ function drawTrack(ctx) {
   const invZ = 1 / state.camera.zoom;
   const hasMap = state.osm.enabled && state.osm.layer !== 'none';
 
-  // 1. Smooth continuous gravel runoff ribbons (skip over satellite so real gravel traps show!)
+  // 1. Smooth continuous gravel runoff ribbons (only on studio canvas, not over satellite)
   if (state.options.kerbs && !hasMap) {
     drawGravelRibbons(ctx, S);
   }
 
-  // 2. Crisp thin white track limits + smooth asphalt ribbon
-  drawTrackRibbon(ctx, S, 0.65, theme.asphaltEdge);
-  drawTrackRibbon(ctx, S, 0, hasMap ? theme.asphaltMap : theme.asphalt);
+  // 2. Silky-smooth rounded track limits + asphalt ribbon (zero corner pinch/facets)
+  drawSmoothTrackRibbon(ctx, S, 0.7, theme.asphaltEdge);
+  drawSmoothTrackRibbon(ctx, S, 0, hasMap ? theme.asphaltMap : theme.asphalt);
 
-  // 3. Sector color-coded outer edge strip + split markers
+  // 3. Sector color-coded outer edge strip + split markers (continuous rounded strokes)
   if (state.options.sectors) {
     const secColors = [theme.s1, theme.s2, theme.s3];
+    ctx.save();
     ctx.lineWidth = Math.max(1.0, 1.3 * invZ);
-    ctx.lineCap = 'butt';
-    for (let i = 0; i < M; i++) {
-      const a = S[i];
-      const b = S[(i + 1) % M];
-      const offA = a.w * 0.5 + 1.3;
-      const offB = b.w * 0.5 + 1.3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let sec = 0; sec < 3; sec++) {
       ctx.beginPath();
-      ctx.moveTo(a.x + a.nx * offA, a.y + a.ny * offA);
-      ctx.lineTo(b.x + b.nx * offB, b.y + b.ny * offB);
-      ctx.strokeStyle = secColors[a.sector];
+      let started = false;
+      for (let i = 0; i < M; i++) {
+        const a = S[i];
+        const b = S[(i + 1) % M];
+        if (a.sector === sec) {
+          const pa = safeOffsetPoint(a, 1, a.w * 0.5 + 1.3);
+          const pb = safeOffsetPoint(b, 1, b.w * 0.5 + 1.3);
+          if (!started) { ctx.moveTo(pa.x, pa.y); started = true; }
+          ctx.lineTo(pb.x, pb.y);
+        } else {
+          started = false;
+        }
+      }
+      ctx.strokeStyle = secColors[sec];
       ctx.stroke();
     }
+    ctx.restore();
 
     const [s1Frac, s2Frac] = state.sectors;
     const drawSectorGate = (frac, label, color) => {
@@ -526,48 +550,52 @@ function drawTrack(ctx) {
     drawSectorGate(s2Frac, 'S3', theme.s3);
   }
 
-  // 4. FIA Red/White Kerbs on corner apexes
+  // 4. Smooth FIA Red/White Kerbs on corner apexes (clamped inner offset, rounded joins)
   if (state.options.kerbs) {
+    ctx.save();
     ctx.lineCap = 'butt';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.3;
     for (let i = 0; i < M; i++) {
       const p = S[i];
       const next = S[(i + 1) % M];
-      if (Math.abs(p.k) > 0.013) {
+      if (Math.abs(p.k) > 0.014) {
         const insideSide = p.k > 0 ? 1 : -1;
-        const offset = p.w * 0.5 + 0.5;
+        const pa = safeOffsetPoint(p, insideSide, p.w * 0.5 + 0.5);
+        const pb = safeOffsetPoint(next, insideSide, next.w * 0.5 + 0.5);
         ctx.beginPath();
-        ctx.moveTo(p.x + p.nx * insideSide * offset, p.y + p.ny * insideSide * offset);
-        ctx.lineTo(next.x + next.nx * insideSide * offset, next.y + next.ny * insideSide * offset);
-        ctx.strokeStyle = (Math.floor(i / 2) % 2 === 0) ? theme.kerbRed : theme.kerbWhite;
-        ctx.lineWidth = 1.25;
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.strokeStyle = (Math.floor(i / 3) % 2 === 0) ? theme.kerbRed : theme.kerbWhite;
         ctx.stroke();
       }
     }
+    ctx.restore();
   }
 
-  // 5. DRS Zones & Detection Points
+  // 5. DRS Zones & Detection Points (continuous rounded strokes)
   if (state.options.drs && state.drsZones.length) {
-    ctx.lineCap = 'butt';
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (const z of state.drsZones) {
-      for (let i = z.startIdx; i < z.endIdx; i++) {
+      ctx.beginPath();
+      for (let i = z.startIdx; i <= z.endIdx; i++) {
         const a = S[i];
-        const b = S[(i + 1) % M];
-        const offA = -(a.w * 0.5 + 1.4);
-        const offB = -(b.w * 0.5 + 1.4);
-        ctx.beginPath();
-        ctx.moveTo(a.x + a.nx * offA, a.y + a.ny * offA);
-        ctx.lineTo(b.x + b.nx * offB, b.y + b.ny * offB);
-        ctx.strokeStyle = theme.drs;
-        ctx.lineWidth = Math.max(1.2, 1.6 * invZ);
-        ctx.stroke();
+        const pa = safeOffsetPoint(a, -1, a.w * 0.5 + 1.4);
+        if (i === z.startIdx) ctx.moveTo(pa.x, pa.y);
+        else ctx.lineTo(pa.x, pa.y);
       }
+      ctx.strokeStyle = theme.drs;
+      ctx.lineWidth = Math.max(1.2, 1.6 * invZ);
+      ctx.stroke();
 
       const act = S[z.startIdx];
       ctx.beginPath();
       ctx.moveTo(act.x - act.nx * act.w * 0.5, act.y - act.ny * act.w * 0.5);
       ctx.lineTo(act.x + act.nx * act.w * 0.5, act.y + act.ny * act.w * 0.5);
       ctx.strokeStyle = theme.drs;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
       const det = S[z.detectIdx];
@@ -575,7 +603,7 @@ function drawTrack(ctx) {
       ctx.moveTo(det.x - det.nx * det.w * 0.5, det.y - det.ny * det.w * 0.5);
       ctx.lineTo(det.x + det.nx * det.w * 0.5, det.y + det.ny * det.w * 0.5);
       ctx.strokeStyle = theme.warning;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([3, 2]);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -583,23 +611,26 @@ function drawTrack(ctx) {
       const mid = S[Math.floor((z.startIdx + z.endIdx) / 2)];
       const bx = mid.x - mid.nx * (mid.w * 0.5 + 14 * invZ);
       const by = mid.y - mid.ny * (mid.w * 0.5 + 14 * invZ);
-      const fs = Math.max(9, Math.min(11.5, 10 * invZ));
+      const fs = Math.max(9, Math.min(11, 9.5 * invZ));
       ctx.font = `800 ${fs}px ui-monospace, monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const bw = 28 * invZ, bh = 13.5 * invZ;
+      const bw = 26 * invZ, bh = 13 * invZ;
       ctx.fillStyle = theme.drs;
       roundRect(ctx, bx - bw / 2, by - bh / 2, bw, bh, 3 * invZ);
       ctx.fill();
       ctx.fillStyle = '#091510';
       ctx.fillText('DRS', bx, by + 0.5 * invZ);
     }
+    ctx.restore();
   }
 
   // 6. Highlight hovered segment in Straight or DRS tool mode
   if (state.mode === 'build' && state.hoveredSegment >= 0 && (state.tool === 'straight' || state.tool === 'drs')) {
     ctx.strokeStyle = state.tool === 'drs' ? theme.drs : theme.warning;
-    ctx.lineWidth = 4.5 * invZ;
+    ctx.lineWidth = 4 * invZ;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.beginPath();
     let started = false;
     for (let i = 0; i < M; i++) {
@@ -614,7 +645,7 @@ function drawTrack(ctx) {
   // 7. Skidmarks
   if (skidMarks.length) {
     ctx.strokeStyle = 'rgba(12, 12, 16, 0.45)';
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.0;
     for (const m of skidMarks) {
       ctx.beginPath();
       ctx.moveTo(m.x + m.nx, m.y + m.ny);
@@ -625,24 +656,31 @@ function drawTrack(ctx) {
     }
   }
 
-  // 8. Racing Line & Braking Zones
+  // 8. Smooth Multi-Pass Racing Line & Braking Zones (batched by color, zero corner kinks!)
   if (state.options.racingLine) {
+    ctx.save();
     ctx.lineWidth = Math.max(0.85, 1.0 * invZ);
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    let currColor = '';
+    ctx.beginPath();
     for (let i = 0; i < M; i++) {
       const a = S[i];
       const b = S[(i + 1) % M];
-      const offA = Math.max(-1, Math.min(1, a.k * 28)) * (a.w * 0.24);
-      const offB = Math.max(-1, Math.min(1, b.k * 28)) * (b.w * 0.24);
-      ctx.beginPath();
-      ctx.moveTo(a.x + a.nx * offA, a.y + a.ny * offA);
+      const offA = a.rlOff || 0;
+      const offB = b.rlOff || 0;
+      const col = a.braking > 0.35 ? theme.error : (a.v < 52 ? theme.warning : theme.success);
+      if (col !== currColor) {
+        if (currColor) { ctx.strokeStyle = currColor; ctx.stroke(); }
+        currColor = col;
+        ctx.beginPath();
+        ctx.moveTo(a.x + a.nx * offA, a.y + a.ny * offA);
+      }
       ctx.lineTo(b.x + b.nx * offB, b.y + b.ny * offB);
-
-      if (a.braking > 0.35) ctx.strokeStyle = theme.error;
-      else if (a.v < 52) ctx.strokeStyle = theme.warning;
-      else ctx.strokeStyle = theme.success;
-      ctx.stroke();
     }
+    if (currColor) { ctx.strokeStyle = currColor; ctx.stroke(); }
+    ctx.restore();
   }
 
   // 9. Start / Finish Checkered Line
@@ -652,7 +690,7 @@ function drawTrack(ctx) {
   ctx.translate(sf.x, sf.y);
   ctx.rotate(sfAng);
   const halfW = sf.w * 0.5;
-  const sq = Math.max(1.8, Math.min(3.2, halfW / 3));
+  const sq = Math.max(1.5, Math.min(2.6, halfW / 2.2));
   const rows = Math.ceil((halfW * 2) / sq);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < 2; c++) {
@@ -661,17 +699,17 @@ function drawTrack(ctx) {
     }
   }
   ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.moveTo(6, -3);
-  ctx.lineTo(10, 0);
-  ctx.lineTo(6, 3);
+  ctx.moveTo(5, -2.5);
+  ctx.lineTo(8.5, 0);
+  ctx.lineTo(5, 2.5);
   ctx.stroke();
   ctx.restore();
 
   // 10. Corner Labels
   if (state.options.labels) {
-    const fontSize = Math.max(9.5, Math.min(12.5, 10.5 * invZ));
+    const fontSize = Math.max(9.5, Math.min(12, 10.5 * invZ));
     ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -679,7 +717,7 @@ function drawTrack(ctx) {
     for (let i = 0; i < state.nodes.length; i++) {
       const n = state.nodes[i];
       if (!n.label) continue;
-      const ly = n.y - (n.w * 0.5 + 12 * invZ);
+      const ly = n.y - (n.w * 0.5 + 11 * invZ);
       const metrics = ctx.measureText(n.label);
       const padX = 5 * invZ;
       const boxW = metrics.width + padX * 2;
@@ -698,17 +736,14 @@ function drawTrack(ctx) {
   }
 }
 
-/**
- * Clean minimal CAD diamond/square handles.
- */
 function drawEditHandles(ctx) {
   const invZ = 1 / state.camera.zoom;
 
   if (state.hoveredInsert && (state.tool === 'edit' || state.tool === 'add')) {
     const hi = state.hoveredInsert;
-    const sz = 4.5 * invZ;
+    const sz = 4.2 * invZ;
     ctx.strokeStyle = theme.primary;
-    ctx.lineWidth = 1.8 * invZ;
+    ctx.lineWidth = 1.6 * invZ;
     ctx.beginPath();
     ctx.moveTo(hi.x - sz, hi.y);
     ctx.lineTo(hi.x + sz, hi.y);
@@ -730,7 +765,7 @@ function drawEditHandles(ctx) {
     ctx.fillStyle = i === 0 ? theme.success : (isSel ? theme.primary : theme.card);
     ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
     ctx.strokeStyle = isSel ? '#ffffff' : (isHov ? theme.primary : theme.foreground);
-    ctx.lineWidth = (isSel ? 1.8 : 1.1) * invZ;
+    ctx.lineWidth = (isSel ? 1.7 : 1.0) * invZ;
     ctx.strokeRect(-sz, -sz, sz * 2, sz * 2);
     ctx.restore();
   }
@@ -814,7 +849,7 @@ function drawMiniMap(ctx, canvasW) {
   }
   ctx.closePath();
   ctx.strokeStyle = theme.muted;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.0;
   ctx.stroke();
 
   for (const c of aiCars) {
@@ -824,7 +859,7 @@ function drawMiniMap(ctx, canvasW) {
   if (playerCar) {
     ctx.fillStyle = playerCar.color;
     ctx.beginPath();
-    ctx.arc(ox + playerCar.x * scale, oy + playerCar.y * scale, 3.4, 0, Math.PI * 2);
+    ctx.arc(ox + playerCar.x * scale, oy + playerCar.y * scale, 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.2;
