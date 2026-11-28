@@ -478,7 +478,7 @@ export function generateOsmStreetLoop() {
   return simplified.map((p, i) => ({
     x: p.x,
     y: p.y,
-    w: 12,
+    w: 6,
     label: i === 0 ? 'Start/Finish' : '',
     mode: 'street',
     drs: false

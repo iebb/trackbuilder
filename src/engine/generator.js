@@ -76,7 +76,7 @@ export function generateFantasyTrack({
   style = 'gp',
   complexity = 14,
   straights = 2,
-  width = 12,
+  width = 6,
   seed = ''
 } = {}) {
   const seedStr = seed.trim() || Math.random().toString(36).slice(2, 8).toUpperCase();

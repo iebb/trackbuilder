@@ -79,6 +79,7 @@ function loadCircuit(preset) {
     state.osm.enabled = true;
   } else {
     state.osm.enabled = false;
+    state.osm.layer = 'none';
   }
   syncMapLayerUI();
 
@@ -92,7 +93,7 @@ function loadCircuit(preset) {
     return {
       x,
       y,
-      w: n.w || 12,
+      w: n.w || 6,
       label: n.label || '',
       mode: n.mode || 'spline',
       drs: Boolean(n.drs)
@@ -517,7 +518,7 @@ canvas.addEventListener('pointerup', () => {
       const simplified = simplifyPoints(state.freehandPts, 28 / state.camera.zoom);
       if (simplified.length >= 4) {
         state.nodes = simplified.map((p, i) => ({
-          x: p.x, y: p.y, w: 12, label: i === 0 ? 'Start/Finish' : '', mode: 'spline', drs: false
+          x: p.x, y: p.y, w: 6, label: i === 0 ? 'Start/Finish' : '', mode: 'spline', drs: false
         }));
         state.trackName = 'Custom Freehand Circuit';
         state.selectedNode = -1;

@@ -94,6 +94,13 @@
               <button id="btn-freehand-start" class="btn-primary">Draw Freehand</button>
               <button id="btn-blank-oval" class="btn-secondary">Starter Oval</button>
             </div>
+            <input id="circuit-search" type="text" class="text-input" placeholder="Search 42 circuits (Spa, Vietnam, Fuji...)" />
+            <div class="filter-row">
+              <button data-cfilter="all" class="circuit-filter-pill filter-pill active">All</button>
+              <button data-cfilter="current" class="circuit-filter-pill filter-pill">Current F1</button>
+              <button data-cfilter="historical" class="circuit-filter-pill filter-pill">Historical</button>
+              <button data-cfilter="street" class="circuit-filter-pill filter-pill">Street</button>
+            </div>
           </div>
           <div id="tracks-list" class="scroll-list"></div>
         </section>
@@ -130,8 +137,8 @@
               </div>
               <div class="slider-row">
                 <label for="gen-width">Track Width</label>
-                <input id="gen-width" type="range" min="6" max="36" step="1" value="12" />
-                <span id="gen-width-val" class="mono">12px</span>
+                <input id="gen-width" type="range" min="3" max="24" step="1" value="6" />
+                <span id="gen-width-val" class="mono">6px</span>
               </div>
             </div>
 
@@ -226,8 +233,8 @@
 
                 <div class="slider-row mt-2">
                   <label for="inp-node-width">Width</label>
-                  <input id="inp-node-width" type="range" min="6" max="36" step="1" value="12" />
-                  <span id="inp-node-width-val" class="mono">12px</span>
+                  <input id="inp-node-width" type="range" min="3" max="24" step="1" value="6" />
+                  <span id="inp-node-width-val" class="mono">6px</span>
                 </div>
 
                 <label class="field-label mt-2">Outgoing Segment Mode</label>

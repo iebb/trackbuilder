@@ -75,8 +75,8 @@ export function updateNodeInspector() {
   idxEl.textContent = `Node #${idx + 1}`;
   body.classList.remove('inspector-disabled');
   document.getElementById('inp-node-label').value = n.label || '';
-  document.getElementById('inp-node-width').value = n.w || 12;
-  document.getElementById('inp-node-width-val').textContent = (n.w || 12) + 'px';
+  document.getElementById('inp-node-width').value = n.w || 6;
+  document.getElementById('inp-node-width-val').textContent = (n.w || 6) + 'px';
   document.getElementById('inp-seg-drs').checked = Boolean(n.drs);
 
   const segMode = n.mode || 'spline';
@@ -164,27 +164,59 @@ export function initSidebar(actions) {
     });
   });
 
-  // 2. Circuits Presets
-  const tracksList = document.getElementById('tracks-list');
-  tracksList.innerHTML = '';
-  for (const p of CIRCUIT_PRESETS) {
-    const card = document.createElement('button');
-    card.className = 'lib-card';
-    card.innerHTML = `
-      ${buildCircuitSVG(p)}
-      <div class="lib-card-body">
-        <div class="lib-card-title">${p.name}</div>
-        <div class="lib-card-sub">${p.country} &bull; ${p.subtitle}</div>
-      </div>
-    `;
-    card.addEventListener('click', () => {
-      actions.loadCircuit(p);
-      closeMobile();
+  // 2. Circuits Presets (with search & category filters)
+  let circuitFilter = 'all';
+  let circuitQuery = '';
+  const renderCircuits = () => {
+    const tracksList = document.getElementById('tracks-list');
+    tracksList.innerHTML = '';
+    const q = circuitQuery.trim().toLowerCase();
+    const filtered = CIRCUIT_PRESETS.filter(p => {
+      if (circuitFilter === 'current' && p.category !== 'current') return false;
+      if (circuitFilter === 'historical' && p.category !== 'historical') return false;
+      if (circuitFilter === 'street' && !p.street) return false;
+      if (q) {
+        const hay = `${p.name} ${p.country} ${p.location || ''} ${p.subtitle}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-    tracksList.appendChild(card);
-  }
+    for (const p of filtered) {
+      const card = document.createElement('button');
+      card.className = 'lib-card';
+      card.innerHTML = `
+        ${buildCircuitSVG(p)}
+        <div class="lib-card-body">
+          <div class="lib-card-title">${p.name}</div>
+          <div class="lib-card-sub">${p.country} &bull; ${p.subtitle}</div>
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        actions.loadCircuit(p);
+        closeMobile();
+      });
+      tracksList.appendChild(card);
+    }
+    if (!filtered.length) {
+      tracksList.innerHTML = '<div class="status-box">No circuits match your filter.</div>';
+    }
+  };
+  renderCircuits();
+
+  document.getElementById('circuit-search')?.addEventListener('input', (e) => {
+    circuitQuery = e.target.value;
+    renderCircuits();
+  });
+  document.querySelectorAll('.circuit-filter-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      circuitFilter = btn.dataset.cfilter;
+      document.querySelectorAll('.circuit-filter-pill').forEach(b => b.classList.toggle('active', b.dataset.cfilter === circuitFilter));
+      renderCircuits();
+    });
+  });
 
   document.getElementById('btn-freehand-start').addEventListener('click', () => {
+    actions.setMapLayer('none');
     actions.setMode('build');
     actions.setTool('draw');
     closeMobile();
@@ -216,9 +248,7 @@ export function initSidebar(actions) {
       width: parseInt(document.getElementById('gen-width').value, 10),
       seed: document.getElementById('gen-seed').value
     });
-    state.osm.enabled = false;
-    const osmCb = document.getElementById('opt-osm-backdrop');
-    if (osmCb) osmCb.checked = false;
+    actions.setMapLayer('none');
     actions.loadCircuit(track);
     closeMobile();
   });
@@ -290,7 +320,7 @@ export function initSidebar(actions) {
     const nodes = simplified.map((p, i) => ({
       x: p.x,
       y: p.y,
-      w: 12,
+      w: 6,
       label: i === 0 ? 'Start/Finish' : '',
       mode: p.mode || 'street',
       drs: false
