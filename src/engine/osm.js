@@ -11,6 +11,15 @@ export const OSM_CITY_PRESETS = [
   { name: 'San Francisco', lat: 37.7897, lon: -122.4014 }
 ];
 
+export const MAP_LAYERS = [
+  { id: 'satellite', name: 'Satellite', maxZ: 18 },
+  { id: 'hybrid', name: 'Sat + Labels', maxZ: 18 },
+  { id: 'osm', name: 'OSM Map', maxZ: 18 },
+  { id: 'dark', name: 'Dark Map', maxZ: 18 },
+  { id: 'topo', name: 'Terrain', maxZ: 17 },
+  { id: 'none', name: 'None', maxZ: 18 }
+];
+
 const EARTH_R = 6378137;
 const tileCache = new Map();
 
@@ -30,8 +39,8 @@ function mercatorToLatLon(mx, my) {
 export function latLonToWorld(lat, lon) {
   const origin = latLonToMercator(state.osm.centerLat, state.osm.centerLon);
   const pt = latLonToMercator(lat, lon);
-  const scale = state.osm.metersPerPx * Math.cos(state.osm.centerLat * Math.PI / 180);
-  // Note: canvas Y goes downward, Mercator Y goes upward
+  // Real meters = Mercator meters * cos(lat), so world_px = d_mercator * cos(lat) / metersPerPx
+  const scale = state.osm.metersPerPx / Math.cos(state.osm.centerLat * Math.PI / 180);
   return {
     x: (pt.x - origin.x) / scale,
     y: -(pt.y - origin.y) / scale
@@ -40,14 +49,31 @@ export function latLonToWorld(lat, lon) {
 
 export function worldToLatLon(wx, wy) {
   const origin = latLonToMercator(state.osm.centerLat, state.osm.centerLon);
-  const scale = state.osm.metersPerPx * Math.cos(state.osm.centerLat * Math.PI / 180);
+  const scale = state.osm.metersPerPx / Math.cos(state.osm.centerLat * Math.PI / 180);
   const mx = origin.x + wx * scale;
   const my = origin.y - wy * scale;
   return mercatorToLatLon(mx, my);
 }
 
-function getTileImage(z, x, y) {
-  const key = `${z}/${x}/${y}`;
+function tileUrl(layerId, z, x, y) {
+  const sub = ['a', 'b', 'c'][(x + y) % 3];
+  switch (layerId) {
+    case 'satellite':
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+    case 'labels':
+      return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/${z}/${x}/${y}@2x.png`;
+    case 'dark':
+      return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}@2x.png`;
+    case 'topo':
+      return `https://${sub}.tile.opentopomap.org/${z}/${x}/${y}.png`;
+    case 'osm':
+    default:
+      return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  }
+}
+
+function getTileImage(layerId, z, x, y) {
+  const key = `${layerId}/${z}/${x}/${y}`;
   if (tileCache.has(key)) return tileCache.get(key);
 
   const img = new Image();
@@ -55,10 +81,10 @@ function getTileImage(z, x, y) {
   const entry = { img, loaded: false, failed: false };
   img.onload = () => { entry.loaded = true; };
   img.onerror = () => { entry.failed = true; };
-  img.src = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  img.src = tileUrl(layerId, z, x, y);
 
   tileCache.set(key, entry);
-  if (tileCache.size > 160) {
+  if (tileCache.size > 260) {
     const firstKey = tileCache.keys().next().value;
     tileCache.delete(firstKey);
   }
@@ -66,13 +92,14 @@ function getTileImage(z, x, y) {
 }
 
 export function drawOsmBackdrop(ctx, canvasW, canvasH, isLight) {
-  if (!state.osm.enabled) return;
+  const layer = state.osm.layer || 'satellite';
+  if (!state.osm.enabled || layer === 'none') return;
 
-  // Choose slippy map zoom level matching current world zoom
+  const layerDef = MAP_LAYERS.find(l => l.id === layer) || MAP_LAYERS[0];
   const metersPerScreenPx = state.osm.metersPerPx / Math.max(0.05, state.camera.zoom);
   const cosLat = Math.cos(state.osm.centerLat * Math.PI / 180);
   const zFloat = Math.log2((156543.03392 * cosLat) / metersPerScreenPx);
-  const z = Math.max(12, Math.min(18, Math.round(zFloat)));
+  const z = Math.max(11, Math.min(layerDef.maxZ, Math.round(zFloat)));
   const n = Math.pow(2, z);
 
   const topLeft = worldToLatLon(
@@ -100,27 +127,49 @@ export function drawOsmBackdrop(ctx, canvasW, canvasH, isLight) {
   const minTy = lat2tileY(topLeft.lat);
   const maxTy = lat2tileY(botRight.lat);
 
-  // Guard against excessive tile requests if zoomed way out
-  if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 64) return;
+  if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 72) return;
+
+  const isF1Live = state.renderStyle === 'f1live' || state.mode === 'live';
+  const baseLayer = layer === 'hybrid' ? 'satellite' : layer;
 
   ctx.save();
-  ctx.globalAlpha = state.osm.opacity;
-  if (!isLight) {
+  ctx.globalAlpha = isF1Live ? Math.min(0.42, state.osm.opacity * 0.48) : state.osm.opacity;
+  if (baseLayer === 'osm' && !isLight) {
     ctx.filter = 'invert(0.92) hue-rotate(180deg) saturate(0.55) brightness(0.92)';
+  } else if (isF1Live && (baseLayer === 'satellite' || baseLayer === 'topo')) {
+    ctx.filter = 'saturate(0.55) brightness(0.75) contrast(1.08)';
   }
 
   for (let tx = minTx; tx <= maxTx; tx++) {
     for (let ty = minTy; ty <= maxTy; ty++) {
       const wrappedX = ((tx % n) + n) % n;
       if (ty < 0 || ty >= n) continue;
-      const tile = getTileImage(z, wrappedX, ty);
+      const tile = getTileImage(baseLayer, z, wrappedX, ty);
       if (!tile.loaded) continue;
 
       const nw = latLonToWorld(tileY2lat(ty), tileX2lon(tx));
       const se = latLonToWorld(tileY2lat(ty + 1), tileX2lon(tx + 1));
-      ctx.drawImage(tile.img, nw.x, nw.y, se.x - nw.x, se.y - nw.y);
+      ctx.drawImage(tile.img, nw.x, nw.y, se.x - nw.x + 0.5, se.y - nw.y + 0.5);
     }
   }
+
+  // Hybrid labels overlay
+  if (layer === 'hybrid') {
+    ctx.filter = 'none';
+    ctx.globalAlpha = isF1Live ? 0.55 : Math.min(1, state.osm.opacity + 0.1);
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        const wrappedX = ((tx % n) + n) % n;
+        if (ty < 0 || ty >= n) continue;
+        const tile = getTileImage('labels', z, wrappedX, ty);
+        if (!tile.loaded) continue;
+        const nw = latLonToWorld(tileY2lat(ty), tileX2lon(tx));
+        const se = latLonToWorld(tileY2lat(ty + 1), tileX2lon(tx + 1));
+        ctx.drawImage(tile.img, nw.x, nw.y, se.x - nw.x + 0.5, se.y - nw.y + 0.5);
+      }
+    }
+  }
+
   ctx.restore();
 }
 
@@ -429,7 +478,7 @@ export function generateOsmStreetLoop() {
   return simplified.map((p, i) => ({
     x: p.x,
     y: p.y,
-    w: 28,
+    w: 12,
     label: i === 0 ? 'Start/Finish' : '',
     mode: 'street',
     drs: false

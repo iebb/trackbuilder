@@ -13,7 +13,7 @@ function catmullRomPoint(p0, p1, p2, p3, t, tension = 0.5) {
     return {
       x: a.x + (b.x - a.x) * f,
       y: a.y + (b.y - a.y) * f,
-      w: (a.w || 34) + ((b.w || 34) - (a.w || 34)) * f
+      w: (a.w || 12) + ((b.w || 12) - (a.w || 12)) * f
     };
   };
 
@@ -45,7 +45,7 @@ function streetSegmentPoint(p0, p1, p2, p3, t) {
   return {
     x: h00 * p1.x + h10 * m1x + h01 * p2.x + h11 * m2x,
     y: h00 * p1.y + h10 * m1y + h01 * p2.y + h11 * m2y,
-    w: (p1.w || 34) + ((p2.w || 34) - (p1.w || 34)) * t
+    w: (p1.w || 12) + ((p2.w || 12) - (p1.w || 12)) * t
   };
 }
 
@@ -76,7 +76,7 @@ export function rebuildSpline() {
         pt = {
           x: p1.x + (p2.x - p1.x) * t,
           y: p1.y + (p2.y - p1.y) * t,
-          w: (p1.w || 34) + ((p2.w || 34) - (p1.w || 34)) * t
+          w: (p1.w || 12) + ((p2.w || 12) - (p1.w || 12)) * t
         };
       } else if (segMode === 'street') {
         pt = streetSegmentPoint(p0, p1, p2, p3, t);
@@ -96,7 +96,7 @@ export function rebuildSpline() {
       samples.push({
         x: pt.x,
         y: pt.y,
-        w: pt.w || 34,
+        w: pt.w || 12,
         segIdx: i,
         segMode,
         isDrs,

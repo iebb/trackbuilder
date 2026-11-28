@@ -1,8 +1,8 @@
 import { state, pushHistory, updateUndoButtons, showToast } from './engine/state.js';
 import { CIRCUIT_PRESETS } from './data/circuits.js';
 import { rebuildSpline } from './engine/spline.js';
-import { findNearestRoadNode, shortestRoadPath } from './engine/osm.js';
-import { keys, playerCar, initRaceCars, stepPhysics, updateRaceHUD } from './engine/physics.js';
+import { findNearestRoadNode, shortestRoadPath, latLonToWorld } from './engine/osm.js';
+import { keys, playerCar, aiCars, initRaceCars, stepPhysics, updateRaceHUD } from './engine/physics.js';
 import { readThemeColors, drawScene } from './engine/renderer.js';
 import { toggleSound, silenceAudio } from './engine/audio.js';
 import { initSidebar, updateNodeInspector, updateSectorSliders } from './ui/sidebar.js';
@@ -40,20 +40,64 @@ function fitTrackToView() {
   const bh = Math.max(200, maxY - minY + pad * 2);
   state.camera.x = (minX + maxX) / 2;
   state.camera.y = (minY + maxY) / 2;
-  state.camera.zoom = Math.min(2.2, Math.max(0.25, Math.min(canvasW / bw, canvasH / bh) * 0.92));
+  state.camera.zoom = Math.min(2.8, Math.max(0.18, Math.min(canvasW / bw, canvasH / bh) * 0.90));
+}
+
+function syncMapLayerUI() {
+  const effective = state.osm.enabled ? state.osm.layer : 'none';
+  document.querySelectorAll('.map-layer-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.layer === effective);
+  });
+  const sel = document.getElementById('osm-layer-select');
+  if (sel) sel.value = effective;
+  const cb = document.getElementById('opt-osm-backdrop');
+  if (cb) cb.checked = state.osm.enabled && state.osm.layer !== 'none';
+}
+
+function setMapLayer(layerId) {
+  if (layerId === 'none') {
+    state.osm.enabled = false;
+    state.osm.layer = 'none';
+  } else {
+    state.osm.enabled = true;
+    state.osm.layer = layerId;
+  }
+  syncMapLayerUI();
 }
 
 function loadCircuit(preset) {
   state.trackName = preset.name;
   state.sectors = preset.sectors ? [...preset.sectors] : [0.33, 0.66];
-  state.nodes = preset.nodes.map(n => ({
-    x: n.x,
-    y: n.y,
-    w: n.w || 34,
-    label: n.label || '',
-    mode: n.mode || 'spline',
-    drs: Boolean(n.drs)
-  }));
+
+  if (preset.geo) {
+    state.osm.centerLat = preset.geo.centerLat;
+    state.osm.centerLon = preset.geo.centerLon;
+    state.osm.metersPerPx = preset.geo.metersPerPx || 2.6;
+    state.osm.roads = [];
+    state.osm.graph = null;
+    if (state.osm.layer === 'none') state.osm.layer = 'satellite';
+    state.osm.enabled = true;
+  } else {
+    state.osm.enabled = false;
+  }
+  syncMapLayerUI();
+
+  state.nodes = preset.nodes.map(n => {
+    let x = n.x, y = n.y;
+    if (preset.geo && typeof n.lat === 'number' && typeof n.lon === 'number') {
+      const wpt = latLonToWorld(n.lat, n.lon);
+      x = wpt.x;
+      y = wpt.y;
+    }
+    return {
+      x,
+      y,
+      w: n.w || 12,
+      label: n.label || '',
+      mode: n.mode || 'spline',
+      drs: Boolean(n.drs)
+    };
+  });
   state.selectedNode = -1;
   rebuildSpline();
   fitTrackToView();
@@ -88,7 +132,7 @@ function insertFamousCorner(corner) {
 
   const flipSign = state.flipCorner ? -1 : 1;
   const latScale = Math.min(260, Math.max(120, len * 0.85)) * state.cornerScale;
-  const avgW = Math.round(((A.w || 34) + (B.w || 34)) / 2);
+  const avgW = Math.round(((A.w || 12) + (B.w || 12)) / 2);
 
   A.mode = 'spline';
   A.drs = false;
@@ -185,7 +229,7 @@ function subdivideTrack() {
     out.push({
       x: (a.x + b.x) / 2,
       y: (a.y + b.y) / 2,
-      w: Math.round(((a.w || 34) + (b.w || 34)) / 2),
+      w: Math.round(((a.w || 12) + (b.w || 12)) / 2),
       label: '',
       mode: a.mode || 'spline',
       drs: false
@@ -223,17 +267,35 @@ function setMode(newMode) {
   });
 
   const isBuild = newMode === 'build';
+  const isLive = newMode === 'live';
   document.getElementById('build-toolbar').classList.toggle('hidden', !isBuild);
   document.getElementById('telemetry-strip').classList.toggle('hidden', !isBuild);
   document.getElementById('race-hud').classList.toggle('hidden', isBuild);
-  document.getElementById('drive-keys-hint').classList.toggle('hidden', newMode === 'ai');
+
+  // In F1 Live mode, hide driver-specific speedo/timing bar & touch controls (the F1 Timing Tower handles it)
+  document.querySelector('.hud-timing')?.classList.toggle('hidden', isLive);
+  document.querySelector('.hud-speedo')?.classList.toggle('hidden', isLive);
+  document.getElementById('touch-controls')?.classList.toggle('hidden', isLive);
+  document.getElementById('drive-keys-hint').classList.toggle('hidden', newMode !== 'drive');
+
+  const styleBtn = document.getElementById('btn-style-toggle');
+  if (styleBtn) styleBtn.classList.toggle('active', state.renderStyle === 'f1live' || isLive);
 
   if (isBuild) {
     silenceAudio();
+    document.getElementById('f1-timing-tower')?.classList.add('hidden');
+    fitTrackToView();
+  } else if (isLive) {
+    silenceAudio();
+    state.camera.followCar = false;
+    state.selectedDriver = null;
+    document.getElementById('btn-cam-toggle').textContent = 'Cam: Full Track';
+    initRaceCars();
     fitTrackToView();
   } else {
+    state.camera.followCar = true;
+    document.getElementById('btn-cam-toggle').textContent = 'Cam: Follow';
     initRaceCars();
-    if (!state.camera.followCar) fitTrackToView();
   }
 }
 
@@ -455,7 +517,7 @@ canvas.addEventListener('pointerup', () => {
       const simplified = simplifyPoints(state.freehandPts, 28 / state.camera.zoom);
       if (simplified.length >= 4) {
         state.nodes = simplified.map((p, i) => ({
-          x: p.x, y: p.y, w: 34, label: i === 0 ? 'Start/Finish' : '', mode: 'spline', drs: false
+          x: p.x, y: p.y, w: 12, label: i === 0 ? 'Start/Finish' : '', mode: 'spline', drs: false
         }));
         state.trackName = 'Custom Freehand Circuit';
         state.selectedNode = -1;
@@ -479,7 +541,7 @@ canvas.addEventListener('wheel', (e) => {
   const pos = getPointerPos(e);
   const before = screenToWorld(pos.x, pos.y);
   const factor = e.deltaY < 0 ? 1.12 : 0.89;
-  state.camera.zoom = Math.min(3.8, Math.max(0.18, state.camera.zoom * factor));
+  state.camera.zoom = Math.min(6.0, Math.max(0.15, state.camera.zoom * factor));
   const after = screenToWorld(pos.x, pos.y);
   state.camera.x += before.x - after.x;
   state.camera.y += before.y - after.y;
@@ -547,11 +609,39 @@ bindTouchBtn('touch-brake', 'down');
 document.getElementById('mode-build').addEventListener('click', () => setMode('build'));
 document.getElementById('mode-drive').addEventListener('click', () => setMode('drive'));
 document.getElementById('mode-ai').addEventListener('click', () => setMode('ai'));
+document.getElementById('mode-live').addEventListener('click', () => setMode('live'));
+
+document.getElementById('btn-style-toggle').addEventListener('click', () => {
+  state.renderStyle = state.renderStyle === 'f1live' ? 'studio' : 'f1live';
+  const isF1 = state.renderStyle === 'f1live' || state.mode === 'live';
+  document.getElementById('btn-style-toggle').classList.toggle('active', isF1);
+  showToast(state.renderStyle === 'f1live' ? 'F1 Live Timing Style enabled' : 'Studio Track Style enabled');
+});
+
+document.querySelectorAll('.map-layer-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMapLayer(btn.dataset.layer));
+});
+
+document.getElementById('f1-tower-rows').addEventListener('click', (e) => {
+  const row = e.target.closest('.f1-row');
+  if (!row) return;
+  const code = row.dataset.driver;
+  if (state.selectedDriver === code) {
+    state.selectedDriver = null;
+    state.camera.followCar = false;
+    document.getElementById('btn-cam-toggle').textContent = 'Cam: Full Track';
+    fitTrackToView();
+  } else {
+    state.selectedDriver = code;
+    state.camera.followCar = true;
+    document.getElementById('btn-cam-toggle').textContent = `Cam: ${code}`;
+  }
+});
 
 document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('btn-fit').addEventListener('click', fitTrackToView);
-document.getElementById('btn-zoom-in').addEventListener('click', () => { state.camera.zoom = Math.min(3.8, state.camera.zoom * 1.2); });
-document.getElementById('btn-zoom-out').addEventListener('click', () => { state.camera.zoom = Math.max(0.18, state.camera.zoom * 0.82); });
+document.getElementById('btn-zoom-in').addEventListener('click', () => { state.camera.zoom = Math.min(6.0, state.camera.zoom * 1.25); });
+document.getElementById('btn-zoom-out').addEventListener('click', () => { state.camera.zoom = Math.max(0.15, state.camera.zoom * 0.8); });
 document.getElementById('btn-undo').addEventListener('click', undo);
 document.getElementById('btn-redo').addEventListener('click', redo);
 document.getElementById('btn-sound').addEventListener('click', toggleSound);
@@ -589,14 +679,17 @@ function loop(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  if (state.mode !== 'build' && playerCar) {
+  if (state.mode !== 'build' && (playerCar || aiCars.length)) {
     stepPhysics(dt);
-    if (state.camera.followCar) {
-      const lookAheadX = playerCar.x + Math.cos(playerCar.angle) * (playerCar.speed * 0.25);
-      const lookAheadY = playerCar.y + Math.sin(playerCar.angle) * (playerCar.speed * 0.25);
+    const focusCar = state.mode === 'live'
+      ? (state.selectedDriver ? aiCars.find(c => c.code === state.selectedDriver) : null)
+      : playerCar;
+    if (state.camera.followCar && focusCar) {
+      const lookAheadX = focusCar.x + Math.cos(focusCar.angle) * (focusCar.speed * 0.22);
+      const lookAheadY = focusCar.y + Math.sin(focusCar.angle) * (focusCar.speed * 0.22);
       state.camera.x += (lookAheadX - state.camera.x) * Math.min(1, dt * 6);
       state.camera.y += (lookAheadY - state.camera.y) * Math.min(1, dt * 6);
-      const targetZoom = Math.max(1.35, 2.0 - playerCar.speed * 0.003);
+      const targetZoom = state.mode === 'live' ? 1.85 : Math.max(1.5, 2.3 - focusCar.speed * 0.003);
       state.camera.zoom += (targetZoom - state.camera.zoom) * Math.min(1, dt * 3);
     }
     updateRaceHUD(now);
@@ -612,6 +705,8 @@ resizeCanvas();
 initSidebar({
   setMode,
   setTool,
+  setMapLayer,
+  syncMapLayerUI,
   loadCircuit,
   insertFamousCorner,
   fitTrackToView,

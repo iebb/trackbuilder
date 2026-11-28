@@ -75,8 +75,8 @@ export function updateNodeInspector() {
   idxEl.textContent = `Node #${idx + 1}`;
   body.classList.remove('inspector-disabled');
   document.getElementById('inp-node-label').value = n.label || '';
-  document.getElementById('inp-node-width').value = n.w || 34;
-  document.getElementById('inp-node-width-val').textContent = (n.w || 34) + 'px';
+  document.getElementById('inp-node-width').value = n.w || 12;
+  document.getElementById('inp-node-width-val').textContent = (n.w || 12) + 'px';
   document.getElementById('inp-seg-drs').checked = Boolean(n.drs);
 
   const segMode = n.mode || 'spline';
@@ -238,6 +238,14 @@ export function initSidebar(actions) {
 
   document.getElementById('opt-osm-backdrop').addEventListener('change', (e) => {
     state.osm.enabled = e.target.checked;
+    if (e.target.checked && state.osm.layer === 'none') {
+      actions.setMapLayer('satellite');
+    } else {
+      actions.syncMapLayerUI();
+    }
+  });
+  document.getElementById('osm-layer-select').addEventListener('change', (e) => {
+    actions.setMapLayer(e.target.value);
   });
   document.getElementById('osm-opacity').addEventListener('input', (e) => {
     state.osm.opacity = parseFloat(e.target.value);
@@ -282,7 +290,7 @@ export function initSidebar(actions) {
     const nodes = simplified.map((p, i) => ({
       x: p.x,
       y: p.y,
-      w: 28,
+      w: 12,
       label: i === 0 ? 'Start/Finish' : '',
       mode: p.mode || 'street',
       drs: false

@@ -7,7 +7,9 @@ export const state = {
   hoveredSegment: -1,
   hoveredInsert: null,
 
-  mode: 'build',      // 'build' | 'drive' | 'ai'
+  mode: 'build',      // 'build' | 'drive' | 'ai' | 'live'
+  renderStyle: 'studio', // 'studio' | 'f1live'
+  selectedDriver: null,
   tool: 'edit',       // 'edit' | 'add' | 'straight' | 'drs' | 'draw' | 'pan' | 'osm-trace'
   flipCorner: false,
   cornerScale: 1.0,
@@ -24,10 +26,11 @@ export const state = {
   },
 
   osm: {
-    enabled: false,
-    opacity: 0.75,
-    centerLat: 36.1147,   // Default: Las Vegas Strip
-    centerLon: -115.1728,
+    enabled: true,
+    layer: 'satellite',   // 'satellite' | 'hybrid' | 'osm' | 'dark' | 'topo' | 'none'
+    opacity: 0.85,
+    centerLat: 50.43695,  // Default: Spa-Francorchamps
+    centerLon: 5.96858,
     metersPerPx: 2.6,     // World scale: 1 world px = 2.6 meters
     snapToRoad: true,
     roads: [],            // Array of polylines [{ points: [{x,y}], name, highway }]
