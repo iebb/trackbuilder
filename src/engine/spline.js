@@ -109,14 +109,57 @@ export function rebuildSpline() {
     }
   }
 
-  const M = samples.length;
-  let cumS = 0;
-  for (let i = 0; i < M; i++) {
-    const prev = samples[(i - 1 + M) % M];
+  const rawM = samples.length;
+  let rawCumS = 0;
+  for (let i = 0; i < rawM; i++) {
+    const prev = samples[(i - 1 + rawM) % rawM];
     const curr = samples[i];
-    const next = samples[(i + 1) % M];
-    if (i > 0) cumS += Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    curr.s = cumS;
+    if (i > 0) rawCumS += Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    curr.s = rawCumS;
+  }
+  const rawLastSeg = Math.hypot(samples[0].x - samples[rawM - 1].x, samples[0].y - samples[rawM - 1].y);
+  const totalLen = Math.max(1, rawCumS + rawLastSeg);
+  state.totalLengthPx = totalLen;
+
+  // =========================================================================
+  // 1. UNIFORM ARC-LENGTH RESAMPLING
+  // Ensures constant spacing ds (~5.5m) everywhere so kerbs, curvature,
+  // and the minimum-curvature racing line solver have zero spacing distortion!
+  // =========================================================================
+  const M = Math.max(240, Math.min(1100, Math.round(totalLen / 2.2)));
+  const stepS = totalLen / M;
+  const uniform = new Array(M);
+  let rawIdx = 0;
+
+  for (let i = 0; i < M; i++) {
+    const targetS = i * stepS;
+    while (rawIdx < rawM - 1 && samples[rawIdx + 1].s <= targetS) {
+      rawIdx++;
+    }
+    const a = samples[rawIdx];
+    const b = samples[(rawIdx + 1) % rawM];
+    const segS = rawIdx === rawM - 1 ? (totalLen - a.s) : (b.s - a.s);
+    const f = segS > 1e-5 ? Math.max(0, Math.min(1, (targetS - a.s) / segS)) : 0;
+
+    uniform[i] = {
+      x: a.x + (b.x - a.x) * f,
+      y: a.y + (b.y - a.y) * f,
+      w: a.w + (b.w - a.w) * f,
+      segIdx: a.segIdx,
+      segMode: a.segMode,
+      isDrs: a.isDrs,
+      t: a.t,
+      tx: 1, ty: 0, nx: 0, ny: 1,
+      k: 0, s: targetS, sector: 0,
+      vMax: 96, v: 96, braking: 0, throttleState: 1
+    };
+  }
+
+  // Compute tangents, normals & curvature on the uniform-arc-length centerline
+  for (let i = 0; i < M; i++) {
+    const prev = uniform[(i - 1 + M) % M];
+    const curr = uniform[i];
+    const next = uniform[(i + 1) % M];
 
     const dx = next.x - prev.x;
     const dy = next.y - prev.y;
@@ -134,73 +177,105 @@ export function rebuildSpline() {
     curr.k = (2 * cross) / denom;
   }
 
-  const lastSeg = Math.hypot(samples[0].x - samples[M - 1].x, samples[0].y - samples[M - 1].y);
-  state.totalLengthPx = Math.max(1, cumS + lastSeg);
-
   // Assign Sectors (0 = S1, 1 = S2, 2 = S3)
   const [s1Frac, s2Frac] = state.sectors;
   for (let i = 0; i < M; i++) {
-    const frac = samples[i].s / state.totalLengthPx;
-    samples[i].sector = frac < s1Frac ? 0 : (frac < s2Frac ? 1 : 2);
+    const frac = uniform[i].s / totalLen;
+    uniform[i].sector = frac < s1Frac ? 0 : (frac < s2Frac ? 1 : 2);
   }
 
   // Smooth centerline curvature for kerb/turn detection
   const smoothK = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     let sum = 0;
-    for (let d = -4; d <= 4; d++) sum += samples[(i + d + M) % M].k;
+    for (let d = -4; d <= 4; d++) sum += uniform[(i + d + M) % M].k;
     smoothK[i] = sum / 9;
   }
-  for (let i = 0; i < M; i++) samples[i].k = smoothK[i];
+  for (let i = 0; i < M; i++) uniform[i].k = smoothK[i];
 
   // =========================================================================
-  // MINIMUM-CURVATURE OPTIMAL RACING LINE SOLVER (4th-Order Biharmonic)
-  // Minimizes ∫ κ² ds inside the corridor [-0.38*w, +0.38*w]:
-  // Using the cubic/biharmonic stencil (-P_{i-2s} + 4P_{i-s} + 4P_{i+s} - P_{i+2s})/6
-  // naturally swings WIDE on entry -> clips INSIDE APEX -> tracks WIDE on exit!
+  // 2. MULTI-GRID EXACT MINIMUM-CURVATURE OPTIMAL RACING LINE SOLVER
+  // Minimizes ∫ κ² ds on a uniform grid:
+  //   Stage A: Solve on coarse K=128 uniform grid (350 iterations -> global optimum:
+  //            wide outside braking entry -> inside apex -> wide outside exit!)
+  //   Stage B: Upsample α smoothly to full M uniform grid & polish (45 iterations)
   // =========================================================================
+  const K = Math.min(140, Math.max(64, Math.round(M / 5)));
+  const cX = new Float32Array(K);
+  const cY = new Float32Array(K);
+  const cNx = new Float32Array(K);
+  const cNy = new Float32Array(K);
+  const cBound = new Float32Array(K);
+  const cAlpha = new Float32Array(K);
+  const cPx = new Float32Array(K);
+  const cPy = new Float32Array(K);
+
+  for (let j = 0; j < K; j++) {
+    const uIdx = Math.floor((j / K) * M) % M;
+    const s = uniform[uIdx];
+    cX[j] = s.x; cY[j] = s.y;
+    cNx[j] = s.nx; cNy[j] = s.ny;
+    cBound[j] = Math.max(1.2, s.w * 0.38);
+    cPx[j] = s.x; cPy[j] = s.y;
+  }
+
+  // Stage A: Coarse-grid global minimum-curvature solve (pure 4th-order biharmonic stencil)
+  for (let it = 0; it < 360; it++) {
+    for (let j = 0; j < K; j++) {
+      const jm2 = (j - 2 + K) % K;
+      const jm1 = (j - 1 + K) % K;
+      const jp1 = (j + 1) % K;
+      const jp2 = (j + 2) % K;
+      const tx = (4 * (cPx[jm1] + cPx[jp1]) - (cPx[jm2] + cPx[jp2])) / 6;
+      const ty = (4 * (cPy[jm1] + cPy[jp1]) - (cPy[jm2] + cPy[jp2])) / 6;
+      const proj = (tx - cX[j]) * cNx[j] + (ty - cY[j]) * cNy[j];
+      const clamped = Math.max(-cBound[j], Math.min(cBound[j], proj));
+      cAlpha[j] += (clamped - cAlpha[j]) * 0.45;
+      cPx[j] = cX[j] + cNx[j] * cAlpha[j];
+      cPy[j] = cY[j] + cNy[j] * cAlpha[j];
+    }
+  }
+
+  // Stage B: Upsample coarse α smoothly onto the full uniform M-point grid
   const alpha = new Float32Array(M);
   const px = new Float32Array(M);
   const py = new Float32Array(M);
   const halfBound = new Float32Array(M);
   for (let i = 0; i < M; i++) {
-    px[i] = samples[i].x;
-    py[i] = samples[i].y;
-    halfBound[i] = Math.max(1.2, samples[i].w * 0.36);
+    const fPos = (i / M) * K;
+    const j0 = Math.floor(fPos) % K;
+    const j1 = (j0 + 1) % K;
+    const frac = fPos - Math.floor(fPos);
+    const s = uniform[i];
+    halfBound[i] = Math.max(1.2, s.w * 0.38);
+    const aInit = cAlpha[j0] * (1 - frac) + cAlpha[j1] * frac;
+    alpha[i] = Math.max(-halfBound[i], Math.min(halfBound[i], aInit));
+    px[i] = s.x + s.nx * alpha[i];
+    py[i] = s.y + s.ny * alpha[i];
   }
 
-  // Multi-scale biharmonic relaxation (coarse strides propagate wide entry/exit arcs,
-  // fine strides lock smooth C2 apexes with zero oscillation)
-  const strideList = [10, 5, 2, 1];
-  for (const st of strideList) {
-    const iters = st === 1 ? 40 : 22;
-    const damp = st >= 5 ? 0.32 : 0.28;
+  // Fine-grid polish (stride 2 then stride 1) to align tightly with sharp apexes
+  for (const st of [2, 1]) {
+    const iters = st === 1 ? 30 : 20;
     for (let it = 0; it < iters; it++) {
       for (let i = 0; i < M; i++) {
         const im2 = (i - 2 * st + M) % M;
         const im1 = (i - st + M) % M;
         const ip1 = (i + st) % M;
         const ip2 = (i + 2 * st) % M;
-        // 4th-order minimum-curvature target (small 12% 2nd-order regularization for stability)
-        const bx = (4 * (px[im1] + px[ip1]) - (px[im2] + px[ip2])) / 6;
-        const by = (4 * (py[im1] + py[ip1]) - (py[im2] + py[ip2])) / 6;
-        const lx = 0.5 * (px[im1] + px[ip1]);
-        const ly = 0.5 * (py[im1] + py[ip1]);
-        const tx = bx * 0.88 + lx * 0.12;
-        const ty = by * 0.88 + ly * 0.12;
-
-        const s = samples[i];
+        const tx = (4 * (px[im1] + px[ip1]) - (px[im2] + px[ip2])) / 6;
+        const ty = (4 * (py[im1] + py[ip1]) - (py[im2] + py[ip2])) / 6;
+        const s = uniform[i];
         const proj = (tx - s.x) * s.nx + (ty - s.y) * s.ny;
         const clamped = Math.max(-halfBound[i], Math.min(halfBound[i], proj));
-        const nextA = alpha[i] + (clamped - alpha[i]) * damp;
-        alpha[i] = nextA;
-        px[i] = s.x + s.nx * nextA;
-        py[i] = s.y + s.ny * nextA;
+        alpha[i] += (clamped - alpha[i]) * 0.35;
+        px[i] = s.x + s.nx * alpha[i];
+        py[i] = s.y + s.ny * alpha[i];
       }
     }
   }
 
-  // Final light smoothing pass on alpha so transitions are silky C2-smooth
+  // Final light C2 smoothing pass on α
   for (let pass = 0; pass < 2; pass++) {
     const nextA = new Float32Array(M);
     for (let i = 0; i < M; i++) {
@@ -209,14 +284,13 @@ export function rebuildSpline() {
     }
     for (let i = 0; i < M; i++) {
       alpha[i] = nextA[i];
-      px[i] = samples[i].x + samples[i].nx * alpha[i];
-      py[i] = samples[i].y + samples[i].ny * alpha[i];
+      px[i] = uniform[i].x + uniform[i].nx * alpha[i];
+      py[i] = uniform[i].y + uniform[i].ny * alpha[i];
     }
   }
 
-  // Compute macro-scale curvature directly on the optimal racing line (~30m chord eliminates GPS node C2 spikes!)
-  const avgStepPx = state.totalLengthPx / Math.max(1, M);
-  const kSpan = Math.max(3, Math.min(14, Math.round(14 / Math.max(0.5, avgStepPx))));
+  // Compute macro-scale curvature directly on the uniform optimal racing line (~25m chord)
+  const kSpan = Math.max(2, Math.min(10, Math.round(10 / Math.max(0.5, stepS))));
   const rawRlK = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     const im = (i - kSpan + M) % M;
@@ -229,32 +303,34 @@ export function rebuildSpline() {
     rawRlK[i] = (2 * cross) / denom;
   }
 
-  // 2-pass Gaussian smoothing on racing-line curvature so speed profile is silky-smooth with zero node flickers
+  // 2-pass Gaussian blur on curvature -> smooth constant-radius hairpins with realistic lap times
   let kBuf = rawRlK;
+  const blurR = Math.max(2, Math.min(4, Math.round(5 / Math.max(0.5, stepS))));
   for (let pass = 0; pass < 2; pass++) {
     const nextK = new Float32Array(M);
+    const wSize = 2 * blurR + 1;
     for (let i = 0; i < M; i++) {
       let sum = 0;
-      for (let d = -4; d <= 4; d++) sum += kBuf[(i + d + M) % M];
-      nextK[i] = sum / 9;
+      for (let d = -blurR; d <= blurR; d++) sum += kBuf[(i + d + M) % M];
+      nextK[i] = sum / wSize;
     }
     kBuf = nextK;
   }
   for (let i = 0; i < M; i++) {
-    samples[i].rlOff = alpha[i];
-    samples[i].rlX = px[i];
-    samples[i].rlY = py[i];
-    samples[i].rlK = kBuf[i];
+    uniform[i].rlOff = alpha[i];
+    uniform[i].rlX = px[i];
+    uniform[i].rlY = py[i];
+    uniform[i].rlK = kBuf[i];
   }
 
   // Collect contiguous DRS zones + detection points
   const drsZones = [];
   let inDrs = false, startIdx = 0;
   for (let i = 0; i < M; i++) {
-    if (samples[i].isDrs && !inDrs) {
+    if (uniform[i].isDrs && !inDrs) {
       inDrs = true;
       startIdx = i;
-    } else if (!samples[i].isDrs && inDrs) {
+    } else if (!uniform[i].isDrs && inDrs) {
       inDrs = false;
       const detectIdx = (startIdx - Math.min(24, Math.floor(M * 0.05)) + M) % M;
       drsZones.push({ startIdx, endIdx: i - 1, detectIdx });
@@ -266,15 +342,15 @@ export function rebuildSpline() {
   }
   state.drsZones = drsZones;
 
-  // Physics speed profile for active Car Profile on the optimal racing line
+  // Physics speed profile for active Car Profile on the uniform optimal racing line
   const pxToMeters = state.osm.metersPerPx || 2.6;
   const activeProfile = getCarProfile(state.activeProfileId);
-  const solved = solveProfileOnSpline(samples, pxToMeters, activeProfile);
+  const solved = solveProfileOnSpline(uniform, pxToMeters, activeProfile);
   for (let i = 0; i < M; i++) {
-    samples[i].v = solved.vArr[i];
-    samples[i].vMax = activeProfile.hasDrs && samples[i].isDrs ? activeProfile.drsMaxV : activeProfile.baseMaxV;
-    samples[i].braking = solved.brakeArr[i];
-    samples[i].throttleState = solved.throttleArr[i];
+    uniform[i].v = solved.vArr[i];
+    uniform[i].vMax = activeProfile.hasDrs && uniform[i].isDrs ? activeProfile.drsMaxV : activeProfile.baseMaxV;
+    uniform[i].braking = solved.brakeArr[i];
+    uniform[i].throttleState = solved.throttleArr[i];
   }
   const { estLapSec, vMaxSeen, flatOutDist } = solved;
 
@@ -282,18 +358,18 @@ export function rebuildSpline() {
   const turns = [];
   let inTurn = false, peakIdx = -1, peakK = 0;
   for (let i = 0; i < M; i++) {
-    const ak = Math.abs(samples[i].k);
+    const ak = Math.abs(uniform[i].k);
     if (ak > 0.0085) {
       if (!inTurn) { inTurn = true; peakIdx = i; peakK = ak; }
       else if (ak > peakK) { peakIdx = i; peakK = ak; }
     } else if (inTurn) {
       inTurn = false;
-      if (peakK > 0.011) turns.push({ idx: peakIdx, k: samples[peakIdx].k });
+      if (peakK > 0.011) turns.push({ idx: peakIdx, k: uniform[peakIdx].k });
     }
   }
-  if (inTurn && peakK > 0.011) turns.push({ idx: peakIdx, k: samples[peakIdx].k });
+  if (inTurn && peakK > 0.011) turns.push({ idx: peakIdx, k: uniform[peakIdx].k });
 
-  state.spline = samples;
+  state.spline = uniform;
   state.turns = turns;
 
   const lengthKm = (state.totalLengthPx * pxToMeters) / 1000;
