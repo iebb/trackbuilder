@@ -176,7 +176,7 @@ export function initSidebar(actions) {
       if (circuitFilter === 'historical' && p.category !== 'historical') return false;
       if (circuitFilter === 'street' && !p.street) return false;
       if (q) {
-        const hay = `${p.name} ${p.country} ${p.location || ''} ${p.subtitle}`.toLowerCase();
+        const hay = `${p.name} ${p.country} ${p.location || ''} ${p.seasons || ''} ${p.subtitle}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

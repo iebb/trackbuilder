@@ -41,7 +41,7 @@ function fitTrackToView() {
   const bh = Math.max(200, maxY - minY + pad * 2);
   state.camera.x = (minX + maxX) / 2;
   state.camera.y = (minY + maxY) / 2;
-  state.camera.zoom = Math.min(2.8, Math.max(0.18, Math.min(canvasW / bw, canvasH / bh) * 0.90));
+  state.camera.zoom = Math.min(2.8, Math.max(0.05, Math.min(canvasW / bw, canvasH / bh) * 0.90));
 }
 
 function syncMapLayerUI() {
@@ -543,7 +543,7 @@ canvas.addEventListener('wheel', (e) => {
   const pos = getPointerPos(e);
   const before = screenToWorld(pos.x, pos.y);
   const factor = e.deltaY < 0 ? 1.12 : 0.89;
-  state.camera.zoom = Math.min(6.0, Math.max(0.15, state.camera.zoom * factor));
+  state.camera.zoom = Math.min(6.0, Math.max(0.05, state.camera.zoom * factor));
   const after = screenToWorld(pos.x, pos.y);
   state.camera.x += before.x - after.x;
   state.camera.y += before.y - after.y;
@@ -662,7 +662,7 @@ document.getElementById('f1-tower-rows').addEventListener('click', (e) => {
 document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
 document.getElementById('btn-fit').addEventListener('click', fitTrackToView);
 document.getElementById('btn-zoom-in').addEventListener('click', () => { state.camera.zoom = Math.min(6.0, state.camera.zoom * 1.25); });
-document.getElementById('btn-zoom-out').addEventListener('click', () => { state.camera.zoom = Math.max(0.15, state.camera.zoom * 0.8); });
+document.getElementById('btn-zoom-out').addEventListener('click', () => { state.camera.zoom = Math.max(0.05, state.camera.zoom * 0.8); });
 document.getElementById('btn-undo').addEventListener('click', undo);
 document.getElementById('btn-redo').addEventListener('click', redo);
 document.getElementById('btn-sound').addEventListener('click', toggleSound);
