@@ -177,54 +177,99 @@ export function getCarProfile(id) {
 
 /**
  * Computes the physics speed profile (m/s), braking intensity, estimated lap time,
- * and top speed for a given car profile on the supplied track spline.
+ * and top speed for a given car profile on the supplied track spline
+ * (using the optimal racing line curvature & arc lengths when available).
  */
 export function solveProfileOnSpline(spline, pxToMeters, profile) {
   const M = spline.length;
   const vArr = new Float32Array(M);
   const brakeArr = new Float32Array(M);
-  if (!M) return { vArr, brakeArr, estLapSec: 0, vMaxSeen: 0, flatOutDist: 0 };
+  const throttleArr = new Float32Array(M); // 1 = full throttle, 0 = coast/cornering, -1 = braking
+  if (!M) return { vArr, brakeArr, throttleArr, estLapSec: 0, vMaxSeen: 0, flatOutDist: 0 };
+
+  const dsArr = new Float32Array(M);
+  for (let i = 0; i < M; i++) {
+    const a = spline[i];
+    const b = spline[(i + 1) % M];
+    const ax = a.rlX !== undefined ? a.rlX : a.x;
+    const ay = a.rlY !== undefined ? a.rlY : a.y;
+    const bx = b.rlX !== undefined ? b.rlX : b.x;
+    const by = b.rlY !== undefined ? b.rlY : b.y;
+    dsArr[i] = Math.max(0.25, Math.hypot(bx - ax, by - ay) * pxToMeters);
+  }
 
   for (let i = 0; i < M; i++) {
-    const absK_m = Math.abs(spline[i].k) / pxToMeters;
+    const kUse = spline[i].rlK !== undefined ? spline[i].rlK : spline[i].k;
+    const absK_m = Math.abs(kUse) / pxToMeters;
     const useBoost = profile.hasDrs && spline[i].isDrs;
     const localMax = useBoost ? profile.drsMaxV : profile.baseMaxV;
     const vCorner = absK_m > 1e-4 ? Math.sqrt(profile.latGrip / absK_m) : localMax;
     vArr[i] = Math.min(localMax, Math.max(11, vCorner));
   }
 
-  for (let pass = 0; pass < 2; pass++) {
+  // Forward (acceleration) & backward (braking) passes
+  for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < M; i++) {
-      const curr = spline[i];
       const nextIdx = (i + 1) % M;
-      const next = spline[nextIdx];
-      const ds = Math.hypot(next.x - curr.x, next.y - curr.y) * pxToMeters;
-      const localAccel = (profile.hasDrs && curr.isDrs) ? profile.accelMax * 1.12 : profile.accelMax;
-      const vNext = Math.sqrt(vArr[i] * vArr[i] + 2 * localAccel * ds);
+      const localAccel = (profile.hasDrs && spline[i].isDrs) ? profile.accelMax * 1.12 : profile.accelMax;
+      const vNext = Math.sqrt(vArr[i] * vArr[i] + 2 * localAccel * dsArr[i]);
       if (vNext < vArr[nextIdx]) vArr[nextIdx] = vNext;
     }
     for (let i = M - 1; i >= 0; i--) {
-      const curr = spline[i];
       const prevIdx = (i - 1 + M) % M;
-      const prev = spline[prevIdx];
-      const ds = Math.hypot(curr.x - prev.x, curr.y - prev.y) * pxToMeters;
-      const vPrev = Math.sqrt(vArr[i] * vArr[i] + 2 * profile.brakeMax * ds);
+      const vPrev = Math.sqrt(vArr[i] * vArr[i] + 2 * profile.brakeMax * dsArr[prevIdx]);
       if (vPrev < vArr[prevIdx]) vArr[prevIdx] = vPrev;
     }
   }
 
+  // Compute physical longitudinal acceleration a_long = (v_next^2 - v_curr^2) / (2 * ds)
   let estLapSec = 0, vMaxSeen = 0, flatOutDist = 0;
   for (let i = 0; i < M; i++) {
-    const curr = spline[i];
     const nextIdx = (i + 1) % M;
-    const next = spline[nextIdx];
-    const ds = Math.hypot(next.x - curr.x, next.y - curr.y) * pxToMeters;
-    const dv = vArr[nextIdx] - vArr[i];
-    brakeArr[i] = dv < -0.35 ? Math.min(1, -dv / 3.2) : 0;
-    estLapSec += ds / Math.max(9, vArr[i]);
-    if (vArr[i] > vMaxSeen) vMaxSeen = vArr[i];
-    if (vArr[i] > profile.baseMaxV * 0.80) flatOutDist += ds;
+    const ds = dsArr[i];
+    const v0 = vArr[i];
+    const v1 = vArr[nextIdx];
+    const aLong = (v1 * v1 - v0 * v0) / (2 * ds); // m/s^2
+
+    if (aLong < -7.5) {
+      // Real braking zone (> 0.75G deceleration)
+      brakeArr[i] = Math.min(1, (-aLong) / profile.brakeMax);
+      throttleArr[i] = -1;
+    } else if (aLong > 1.0 || v0 >= profile.baseMaxV * 0.88) {
+      // Accelerating or flat-out
+      brakeArr[i] = 0;
+      throttleArr[i] = 1;
+    } else {
+      // Mid-corner grip-limited / partial throttle
+      brakeArr[i] = 0;
+      throttleArr[i] = 0;
+    }
+
+    estLapSec += ds / Math.max(9, v0);
+    if (v0 > vMaxSeen) vMaxSeen = v0;
+    if (v0 > profile.baseMaxV * 0.80) flatOutDist += ds;
   }
 
-  return { vArr, brakeArr, estLapSec, vMaxSeen, flatOutDist };
+  // Suppress micro-flicker runs shorter than ~24 meters so braking/cornering/throttle zones are clean
+  const totalM = dsArr.reduce((a, b) => a + b, 0);
+  const avgDs = totalM / Math.max(1, M);
+  const minRun = Math.max(3, Math.min(8, Math.round(24 / Math.max(0.5, avgDs))));
+  for (let pass = 0; pass < 2; pass++) {
+    let i = 0;
+    while (i < M) {
+      const val = throttleArr[i];
+      let j = i;
+      while (j < M && throttleArr[j] === val) j++;
+      if (j - i < minRun) {
+        const fillVal = throttleArr[(i - 1 + M) % M];
+        for (let k = i; k < j; k++) throttleArr[k] = fillVal;
+      }
+      i = j;
+    }
+  }
+  for (let i = 0; i < M; i++) {
+    if (throttleArr[i] !== -1) brakeArr[i] = 0;
+  }
+
+  return { vArr, brakeArr, throttleArr, estLapSec, vMaxSeen, flatOutDist };
 }

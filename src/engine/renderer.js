@@ -656,10 +656,10 @@ function drawTrack(ctx) {
     }
   }
 
-  // 8. Smooth Multi-Pass Racing Line & Braking Zones (batched by color, zero corner kinks!)
+  // 8. Minimum-Curvature Optimal Racing Line & Physics Braking/Throttle Zones
   if (state.options.racingLine) {
     ctx.save();
-    ctx.lineWidth = Math.max(0.85, 1.0 * invZ);
+    ctx.lineWidth = Math.max(0.85, 1.05 * invZ);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
@@ -668,16 +668,19 @@ function drawTrack(ctx) {
     for (let i = 0; i < M; i++) {
       const a = S[i];
       const b = S[(i + 1) % M];
-      const offA = a.rlOff || 0;
-      const offB = b.rlOff || 0;
-      const col = a.braking > 0.35 ? theme.error : (a.v < 52 ? theme.warning : theme.success);
+      const ax = a.rlX !== undefined ? a.rlX : a.x;
+      const ay = a.rlY !== undefined ? a.rlY : a.y;
+      const bx = b.rlX !== undefined ? b.rlX : b.x;
+      const by = b.rlY !== undefined ? b.rlY : b.y;
+      const ts = a.throttleState !== undefined ? a.throttleState : (a.braking > 0.3 ? -1 : 1);
+      const col = ts === -1 ? theme.error : (ts === 0 ? theme.warning : theme.success);
       if (col !== currColor) {
         if (currColor) { ctx.strokeStyle = currColor; ctx.stroke(); }
         currColor = col;
         ctx.beginPath();
-        ctx.moveTo(a.x + a.nx * offA, a.y + a.ny * offA);
+        ctx.moveTo(ax, ay);
       }
-      ctx.lineTo(b.x + b.nx * offB, b.y + b.ny * offB);
+      ctx.lineTo(bx, by);
     }
     if (currColor) { ctx.strokeStyle = currColor; ctx.stroke(); }
     ctx.restore();

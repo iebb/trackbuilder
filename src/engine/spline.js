@@ -144,7 +144,7 @@ export function rebuildSpline() {
     samples[i].sector = frac < s1Frac ? 0 : (frac < s2Frac ? 1 : 2);
   }
 
-  // Smooth curvature over a wider window so straight->corner junctions transition cleanly
+  // Smooth centerline curvature for kerb/turn detection
   const smoothK = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     let sum = 0;
@@ -153,21 +153,99 @@ export function rebuildSpline() {
   }
   for (let i = 0; i < M; i++) samples[i].k = smoothK[i];
 
-  // Precompute smooth racing-line lateral offset (multi-pass box blur to eliminate corner kinks)
-  let rlOff = new Float32Array(M);
+  // =========================================================================
+  // MINIMUM-CURVATURE OPTIMAL RACING LINE SOLVER (4th-Order Biharmonic)
+  // Minimizes ∫ κ² ds inside the corridor [-0.38*w, +0.38*w]:
+  // Using the cubic/biharmonic stencil (-P_{i-2s} + 4P_{i-s} + 4P_{i+s} - P_{i+2s})/6
+  // naturally swings WIDE on entry -> clips INSIDE APEX -> tracks WIDE on exit!
+  // =========================================================================
+  const alpha = new Float32Array(M);
+  const px = new Float32Array(M);
+  const py = new Float32Array(M);
+  const halfBound = new Float32Array(M);
   for (let i = 0; i < M; i++) {
-    rlOff[i] = Math.max(-1, Math.min(1, samples[i].k * 26)) * (samples[i].w * 0.26);
+    px[i] = samples[i].x;
+    py[i] = samples[i].y;
+    halfBound[i] = Math.max(1.2, samples[i].w * 0.36);
   }
-  for (let pass = 0; pass < 3; pass++) {
-    const nextOff = new Float32Array(M);
-    for (let i = 0; i < M; i++) {
-      let s = 0;
-      for (let d = -5; d <= 5; d++) s += rlOff[(i + d + M) % M];
-      nextOff[i] = s / 11;
+
+  // Multi-scale biharmonic relaxation (coarse strides propagate wide entry/exit arcs,
+  // fine strides lock smooth C2 apexes with zero oscillation)
+  const strideList = [10, 5, 2, 1];
+  for (const st of strideList) {
+    const iters = st === 1 ? 40 : 22;
+    const damp = st >= 5 ? 0.32 : 0.28;
+    for (let it = 0; it < iters; it++) {
+      for (let i = 0; i < M; i++) {
+        const im2 = (i - 2 * st + M) % M;
+        const im1 = (i - st + M) % M;
+        const ip1 = (i + st) % M;
+        const ip2 = (i + 2 * st) % M;
+        // 4th-order minimum-curvature target (small 12% 2nd-order regularization for stability)
+        const bx = (4 * (px[im1] + px[ip1]) - (px[im2] + px[ip2])) / 6;
+        const by = (4 * (py[im1] + py[ip1]) - (py[im2] + py[ip2])) / 6;
+        const lx = 0.5 * (px[im1] + px[ip1]);
+        const ly = 0.5 * (py[im1] + py[ip1]);
+        const tx = bx * 0.88 + lx * 0.12;
+        const ty = by * 0.88 + ly * 0.12;
+
+        const s = samples[i];
+        const proj = (tx - s.x) * s.nx + (ty - s.y) * s.ny;
+        const clamped = Math.max(-halfBound[i], Math.min(halfBound[i], proj));
+        const nextA = alpha[i] + (clamped - alpha[i]) * damp;
+        alpha[i] = nextA;
+        px[i] = s.x + s.nx * nextA;
+        py[i] = s.y + s.ny * nextA;
+      }
     }
-    rlOff = nextOff;
   }
-  for (let i = 0; i < M; i++) samples[i].rlOff = rlOff[i];
+
+  // Final light smoothing pass on alpha so transitions are silky C2-smooth
+  for (let pass = 0; pass < 2; pass++) {
+    const nextA = new Float32Array(M);
+    for (let i = 0; i < M; i++) {
+      const a = (alpha[(i - 2 + M) % M] + 2 * alpha[(i - 1 + M) % M] + 4 * alpha[i] + 2 * alpha[(i + 1) % M] + alpha[(i + 2) % M]) / 10;
+      nextA[i] = Math.max(-halfBound[i], Math.min(halfBound[i], a));
+    }
+    for (let i = 0; i < M; i++) {
+      alpha[i] = nextA[i];
+      px[i] = samples[i].x + samples[i].nx * alpha[i];
+      py[i] = samples[i].y + samples[i].ny * alpha[i];
+    }
+  }
+
+  // Compute macro-scale curvature directly on the optimal racing line (~30m chord eliminates GPS node C2 spikes!)
+  const avgStepPx = state.totalLengthPx / Math.max(1, M);
+  const kSpan = Math.max(3, Math.min(14, Math.round(14 / Math.max(0.5, avgStepPx))));
+  const rawRlK = new Float32Array(M);
+  for (let i = 0; i < M; i++) {
+    const im = (i - kSpan + M) % M;
+    const ip = (i + kSpan) % M;
+    const ax = px[i] - px[im], ay = py[i] - py[im];
+    const bx = px[ip] - px[i], by = py[ip] - py[i];
+    const cx = px[ip] - px[im], cy = py[ip] - py[im];
+    const cross = ax * by - ay * bx;
+    const denom = Math.max(1e-4, Math.hypot(ax, ay) * Math.hypot(bx, by) * Math.hypot(cx, cy));
+    rawRlK[i] = (2 * cross) / denom;
+  }
+
+  // 2-pass Gaussian smoothing on racing-line curvature so speed profile is silky-smooth with zero node flickers
+  let kBuf = rawRlK;
+  for (let pass = 0; pass < 2; pass++) {
+    const nextK = new Float32Array(M);
+    for (let i = 0; i < M; i++) {
+      let sum = 0;
+      for (let d = -4; d <= 4; d++) sum += kBuf[(i + d + M) % M];
+      nextK[i] = sum / 9;
+    }
+    kBuf = nextK;
+  }
+  for (let i = 0; i < M; i++) {
+    samples[i].rlOff = alpha[i];
+    samples[i].rlX = px[i];
+    samples[i].rlY = py[i];
+    samples[i].rlK = kBuf[i];
+  }
 
   // Collect contiguous DRS zones + detection points
   const drsZones = [];
@@ -188,7 +266,7 @@ export function rebuildSpline() {
   }
   state.drsZones = drsZones;
 
-  // Physics speed profile for active Car Profile (2026 F1, 2020 F1, LMP1, Hypercar, GT3, etc.)
+  // Physics speed profile for active Car Profile on the optimal racing line
   const pxToMeters = state.osm.metersPerPx || 2.6;
   const activeProfile = getCarProfile(state.activeProfileId);
   const solved = solveProfileOnSpline(samples, pxToMeters, activeProfile);
@@ -196,6 +274,7 @@ export function rebuildSpline() {
     samples[i].v = solved.vArr[i];
     samples[i].vMax = activeProfile.hasDrs && samples[i].isDrs ? activeProfile.drsMaxV : activeProfile.baseMaxV;
     samples[i].braking = solved.brakeArr[i];
+    samples[i].throttleState = solved.throttleArr[i];
   }
   const { estLapSec, vMaxSeen, flatOutDist } = solved;
 
